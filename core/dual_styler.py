@@ -1840,7 +1840,8 @@ class DualStyler:
                         wd['end_time'][0] = min(int(wd['end_time'][0]), max(1, int(raw_items[k]['duration'] // 1000)))
                         raw_items[k]['words'] = wd
 
-        # Snap subtitle starts that anticipate a video jump-cut by a few frames (<= 180ms)
+        # Snap subtitle boundaries bidirectionally to nearby video jump-cuts
+        # (fixes both early ASR anticipation <= 180ms and late lingering tails <= 220ms across cuts)
         video_cuts: List[int] = []
         for trk in project.data.get('tracks', []):
             if trk.get('type') == 'video' and trk.get('segments'):
@@ -1849,24 +1850,55 @@ class DualStyler:
                     if vst > 0:
                         video_cuts.append(vst)
                 break
-        if video_cuts:
+        if video_cuts and raw_items:
             video_cuts.sort()
-            for k, it in enumerate(raw_items):
-                st_us = it['start']
-                et_us = it['end']
-                prev_end_us = raw_items[k - 1]['end'] if k > 0 else 0
-                for v_cut in video_cuts:
-                    if 0 < (v_cut - st_us) <= 180_000 and et_us > v_cut + 120_000 and prev_end_us <= v_cut:
-                        shift_ms = int((v_cut - st_us) // 1000)
-                        it['start'] = v_cut
-                        it['duration'] = et_us - v_cut
-                        wd = it.get('words')
-                        if isinstance(wd, dict) and shift_ms > 0:
-                            wd = copy.deepcopy(wd)
-                            wd['start_time'] = [max(0, int(s) - shift_ms) for s in wd.get('start_time', [])]
-                            wd['end_time'] = [max(1, int(e) - shift_ms) for e in wd.get('end_time', [])]
-                            it['words'] = wd
-                        break
+            snapped_indices = set()
+            for v_cut in video_cuts:
+                best_k = None
+                best_dist = 220_001
+                for k, it in enumerate(raw_items):
+                    if k in snapped_indices:
+                        continue
+                    st_us = it['start']
+                    et_us = it['end']
+                    diff_us = st_us - v_cut  # negative = starts before cut, positive = starts after cut
+                    if not (-180_000 <= diff_us <= 220_000) or diff_us == 0:
+                        continue
+                    if et_us <= v_cut + 120_000:
+                        continue
+                    if k > 0 and raw_items[k - 1]['start'] >= v_cut - 150_000:
+                        continue
+                    dist = abs(diff_us)
+                    if dist < best_dist:
+                        best_dist = dist
+                        best_k = k
+
+                if best_k is None:
+                    continue
+
+                it = raw_items[best_k]
+                old_start = it['start']
+                it['start'] = v_cut
+                it['duration'] = it['end'] - v_cut
+                shift_ms = int((v_cut - old_start) // 1000)
+                wd = it.get('words')
+                if isinstance(wd, dict) and shift_ms != 0:
+                    wd = copy.deepcopy(wd)
+                    wd['start_time'] = [max(0, int(s) - shift_ms) for s in wd.get('start_time', [])]
+                    wd['end_time'] = [max(1, int(e) - shift_ms) for e in wd.get('end_time', [])]
+                    it['words'] = wd
+
+                if best_k > 0:
+                    prev_it = raw_items[best_k - 1]
+                    if prev_it['end'] > v_cut or (v_cut - prev_it['end']) <= 180_000:
+                        prev_it['end'] = v_cut
+                        prev_it['duration'] = max(80_000, prev_it['end'] - prev_it['start'])
+                        pwd = prev_it.get('words')
+                        if isinstance(pwd, dict) and len(pwd.get('end_time') or []) == 1:
+                            pwd = copy.deepcopy(pwd)
+                            pwd['end_time'][0] = min(int(pwd['end_time'][0]), max(1, int(prev_it['duration'] // 1000)))
+                            prev_it['words'] = pwd
+                snapped_indices.add(best_k)
 
         for idx, it in enumerate(raw_items):
             it['index'] = idx

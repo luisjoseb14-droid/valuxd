@@ -548,9 +548,17 @@ class TestDynamicSubs(unittest.TestCase):
                     "id": "M2",
                     "type": "subtitle",
                     "recognize_task_id": "raw_asr",
-                    "recognize_text": "gente ya",
-                    "content": json.dumps({"text": "gente ya", "styles": [{"range": [0, 8]}]}),
-                    "words": _make_words_metadata("gente ya", 500000),
+                    "recognize_text": "cama.",
+                    "content": json.dumps({"text": "cama.", "styles": [{"range": [0, 5]}]}),
+                    "words": _make_words_metadata("cama.", 505000),
+                },
+                {
+                    "id": "M3",
+                    "type": "subtitle",
+                    "recognize_task_id": "raw_asr",
+                    "recognize_text": "Duermes",
+                    "content": json.dumps({"text": "Duermes", "styles": [{"range": [0, 7]}]}),
+                    "words": _make_words_metadata("Duermes", 415000),
                 },
             ]
             tracks = [
@@ -559,7 +567,8 @@ class TestDynamicSubs(unittest.TestCase):
                     "type": "video",
                     "segments": [
                         {"id": "VS0", "target_timerange": {"start": 0, "duration": 1733000}},
-                        {"id": "VS1", "target_timerange": {"start": 1733000, "duration": 1300000}},
+                        {"id": "VS1", "target_timerange": {"start": 1733000, "duration": 3929000}},
+                        {"id": "VS2", "target_timerange": {"start": 5662000, "duration": 1500000}},
                     ],
                 },
                 {
@@ -570,16 +579,17 @@ class TestDynamicSubs(unittest.TestCase):
                     "segments": [
                         {"id": "S0", "material_id": "M0", "target_timerange": {"start": 1340000, "duration": 305000}, "extra_material_refs": []},
                         {"id": "S1", "material_id": "M1", "target_timerange": {"start": 1645000, "duration": 435000}, "extra_material_refs": []},
-                        {"id": "S2", "material_id": "M2", "target_timerange": {"start": 2080000, "duration": 500000}, "extra_material_refs": []},
+                        {"id": "S2", "material_id": "M2", "target_timerange": {"start": 5320000, "duration": 505000}, "extra_material_refs": []},
+                        {"id": "S3", "material_id": "M3", "target_timerange": {"start": 5825000, "duration": 415000}, "extra_material_refs": []},
                     ],
                 },
             ]
             with open(os.path.join(tmpdir, "draft_content.json"), "w", encoding="utf-8") as f:
-                json.dump({"duration": 3033000, "materials": {"texts": texts, "text_templates": [], "material_animations": [], "audios": []}, "tracks": tracks}, f)
+                json.dump({"duration": 7162000, "materials": {"texts": texts, "text_templates": [], "material_animations": [], "audios": []}, "tracks": tracks}, f)
 
             proj = CapCutProject(tmpdir)
             styler = DualStyler.from_preset("abde")
-            styler.auto_dual_process(proj, dynamic_subs=True)
+            styler.auto_dual_process(proj, dynamic_subs=False)
 
             texts_by_id = {t["id"]: t for t in proj.data["materials"]["texts"]}
             te_digo_starts = [
@@ -588,7 +598,14 @@ class TestDynamicSubs(unittest.TestCase):
                 for seg in trk["segments"]
                 if "te digo" in json.loads(texts_by_id[seg["material_id"]]["content"]).get("text", "").lower()
             ]
+            duermes_starts = [
+                seg["target_timerange"]["start"]
+                for trk in proj.data["tracks"] if trk.get("type") == "text"
+                for seg in trk["segments"]
+                if "duermes" in json.loads(texts_by_id[seg["material_id"]]["content"]).get("text", "").lower()
+            ]
             self.assertEqual(te_digo_starts, [1733000])
+            self.assertEqual(duermes_starts, [5662000])
 
 
 if __name__ == "__main__":
