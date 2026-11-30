@@ -104,7 +104,7 @@ PUNCTUATION_RULE_NO = """d) REGLA ESTRICTA DE PUNTUACIÓN (OBLIGATORIA):
 
 PUNCTUATION_RULE_YES = """d) REGLA DE PUNTUACIÓN (PUNTOS Y COMAS ACTIVADOS):
       - Coloca puntos (.) y comas (,) con precisión según las reglas gramaticales estándar en español.
-      - Coloca coma (,) para pausas naturales, vocativos, enumeraciones y cláusulas coordinadas/subordinadas.
+      - Coloca coma (,) para pausas naturales, vocativos, enumeraciones y antes de cláusulas coordinadas o subordinadas distintas (ejemplo: "genéticas diferentes, y se aplicaron...", "tu familia, convirtiendo...", "tú, pero...").
       - Coloca punto (.) al finalizar oraciones completas y afirmaciones declarativas.
       - Las comas y puntos DEBEN ir adheridos al final de la palabra correspondiente (ejemplo: "desarrollo.", "crecer,").
       - NUNCA coloques dos puntos (:) ni puntos suspensivos (...)."""

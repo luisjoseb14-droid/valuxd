@@ -6545,6 +6545,11 @@ class DualStyler:
         last_special_pattern = ''
 
         _INV_MODIFIER_STARTERS = {'de', 'del', 'en', 'con', 'sin', 'por', 'para', 'al'}
+        _CLAUSE_CONJ_STARTERS = {'y', 'e', 'o', 'u', 'pero', 'sino', 'porque', 'cuando', 'aunque', 'mientras', 'entonces'}
+
+        def _starts_with_clause_conj(txt: str) -> bool:
+            ws = str(txt or '').strip().split()
+            return bool(ws and _strip_edge_punct(ws[0]).lower() in _CLAUSE_CONJ_STARTERS)
 
         while i < n:
             curr = chunks[i]
@@ -6575,6 +6580,8 @@ class DualStyler:
                 and (curr['start'] - last_staircase_end_us) >= 9_000_000
                 and self._dynamic_window_contiguous(chunks, i, 4, max_total_us=3_600_000, is_all_uppercase=is_all_uppercase)
                 and not chunks[i]['is_hl']
+                and not _starts_with_clause_conj(chunks[i + 1]['text'])
+                and not _starts_with_clause_conj(chunks[i + 2]['text'])
                 and len(chunks[i]['text']) <= 10
                 and (chunks[i + 2]['is_hl'] or chunks[i + 3]['is_hl'])
             ):
@@ -6616,12 +6623,14 @@ class DualStyler:
             can_triple_mid = (
                 self._dynamic_window_contiguous(chunks, i, 3, max_total_us=2_900_000, is_all_uppercase=is_all_uppercase)
                 and not chunks[i]['is_hl']
+                and not _starts_with_clause_conj(chunks[i + 1]['text'])
                 and chunks[i + 1]['is_hl']
                 and not chunks[i + 2]['is_hl']
             )
             can_triple_end = (
                 self._dynamic_window_contiguous(chunks, i, 3, max_total_us=2_900_000, is_all_uppercase=is_all_uppercase)
                 and not chunks[i]['is_hl']
+                and not _starts_with_clause_conj(chunks[i + 1]['text'])
                 and not chunks[i + 1]['is_hl']
                 and chunks[i + 2]['is_hl']
             )

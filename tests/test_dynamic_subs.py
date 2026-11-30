@@ -465,6 +465,62 @@ class TestDynamicSubs(unittest.TestCase):
                 self.assertFalse("navidades" in joined and "cabes" in joined, f"Crossed sentence boundary: {joined}")
                 self.assertFalse("familia" in joined and "convirtiendo" in joined, f"Crossed clause boundary: {joined}")
 
+    def test_never_starts_staircase_on_adjective_tail_before_clause_conjunction(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            segs_raw = [
+                (0, 500000, "se utilizaron"),
+                (500000, 600000, "2 genéticas"),
+                (1100000, 500000, "diferentes"),
+                (1600000, 450000, "y se"),
+                (2050000, 450000, "aplicaron"),
+                (2500000, 600000, "ultravioleta"),
+            ]
+            texts, segs = [], []
+            for idx, (st, dur, txt) in enumerate(segs_raw):
+                mid = f"M{idx}"
+                texts.append({
+                    "id": mid,
+                    "type": "subtitle",
+                    "recognize_task_id": "raw_asr",
+                    "recognize_text": txt,
+                    "content": json.dumps({"text": txt, "styles": [{"range": [0, len(txt)]}]}, ensure_ascii=False),
+                    "words": _make_words_metadata(txt, dur),
+                })
+                segs.append({
+                    "id": f"S{idx}",
+                    "material_id": mid,
+                    "target_timerange": {"start": st, "duration": dur},
+                    "extra_material_refs": [],
+                })
+            with open(os.path.join(tmpdir, "draft_content.json"), "w", encoding="utf-8") as f:
+                json.dump({
+                    "duration": 3100000,
+                    "materials": {"texts": texts, "text_templates": [], "material_animations": [], "audios": []},
+                    "tracks": [{"id": "T0", "type": "text", "flag": 1, "name": "", "segments": segs}],
+                }, f, ensure_ascii=False)
+
+            proj = CapCutProject(tmpdir)
+            styler = DualStyler.from_preset("juan")
+
+            class _UvHL:
+                def suggest_highlights(self, script, count=25):
+                    return ["ultravioleta"]
+
+            styler.auto_dual_process(proj, highlighter=_UvHL(), dynamic_subs=True)
+            texts_by_id = {t["id"]: t for t in proj.data["materials"]["texts"]}
+            blocks_by_end = {}
+            for trk in proj.data["tracks"]:
+                if trk.get("type") != "text":
+                    continue
+                for seg in trk["segments"]:
+                    tr = seg["target_timerange"]
+                    txt = json.loads(texts_by_id[seg["material_id"]]["content"]).get("text", "")
+                    blocks_by_end.setdefault(tr["start"] + tr["duration"], []).append(txt.lower())
+
+            for grp in blocks_by_end.values():
+                joined = " | ".join(grp)
+                self.assertFalse("diferentes" in joined and "ultravioleta" in joined, f"Staircase started on adjective tail: {joined}")
+
 
 if __name__ == "__main__":
     unittest.main()
