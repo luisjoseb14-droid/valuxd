@@ -11,6 +11,7 @@ from core.platform_paths import (
     resolve_font_path,
     get_default_click_sound_path,
     get_step_enter_sound_path,
+    resolve_dynamic_sound_path,
     resolve_effect_path,
     resolve_sticker_path,
 )
@@ -230,6 +231,105 @@ STEP_ENTER_SOUND_CFG = {
     'effect_id': '6817134850143684610',
 }
 
+DYNAMIC_ANIM_SOUND_PAIRS = {
+    'aparicion_progresiva': {
+        'anim': {
+            'enabled': True,
+            'resource_id': '7646371244257955092',
+            'third_resource_id': '7646371244257955092',
+            'name': 'Aparición progresiva',
+            'type': 'in',
+            'duration': 333333,
+            'category_id': 'ruchang',
+            'category_name': 'Entrada',
+            'path': '',
+        },
+        'sound': {
+            'key': 'mech_click_10',
+            'name': '单击机械键盘10',
+            'effect_id': '7380060914324883497',
+            'category_id': '-100',
+            'category_name': 'Favoritos',
+            'mat_duration': 600000,
+            'source_start': 200000,
+            'play_duration': 400000,
+            'volume': 1.0,
+        },
+    },
+    'desenfoque_ascendente': {
+        'anim': {
+            'enabled': True,
+            'resource_id': '7629344963611872528',
+            'third_resource_id': '0',
+            'name': 'Desenfoque ascendente de entrada',
+            'type': 'in',
+            'duration': 450000,
+            'category_id': 'ruchang',
+            'category_name': 'text',
+            'path': '',
+        },
+        'sound': {
+            'key': 'stick_whoosh_4',
+            'name': '棍子挥舞4',
+            'effect_id': '7428294493928343563',
+            'category_id': '7313817165235243777',
+            'category_name': 'Tendencias',
+            'mat_duration': 266666,
+            'source_start': 0,
+            'play_duration': 266666,
+            'volume': 0.364,
+        },
+    },
+    'mini_zoom': {
+        'anim': {
+            'enabled': True,
+            'resource_id': '6763469998330483213',
+            'third_resource_id': '6763469998330483213',
+            'name': 'Mini zoom',
+            'type': 'in',
+            'duration': 500000,
+            'category_id': 'ruchang_fav',
+            'category_name': 'Favoritos',
+            'path': '',
+        },
+        'sound': {
+            'key': 'crisp_rising_double',
+            'name': '清脆上升双击',
+            'effect_id': '7428293234704713764',
+            'category_id': '7313817165235243777',
+            'category_name': 'Tendencias',
+            'mat_duration': 1000000,
+            'source_start': 0,
+            'play_duration': 1000000,
+            'volume': 1.0,
+        },
+    },
+    'manifestar': {
+        'anim': {
+            'enabled': True,
+            'resource_id': '7647062672126561557',
+            'third_resource_id': '0',
+            'name': 'Manifestar',
+            'type': 'in',
+            'duration': 400000,
+            'category_id': 'ruchang',
+            'category_name': 'text',
+            'path': '',
+        },
+        'sound': {
+            'key': 'umbrella_01',
+            'name': 'Unbrella_01',
+            'effect_id': '7594296640082380851',
+            'category_id': '7313817165235243777',
+            'category_name': 'Tendencias',
+            'mat_duration': 700000,
+            'source_start': 0,
+            'play_duration': 700000,
+            'volume': 1.0,
+        },
+    },
+}
+
 def get_effective_font_size(style_cfg: Dict[str, Any], text_str: str) -> float:
     """
     Calcula el tamaño de fuente efectivo en CapCut:
@@ -318,6 +418,8 @@ class DualStyler:
             self.stickers_cfg = preset_data.get('stickers', {})
             self.keep_punctuation = bool(preset_data.get('keep_punctuation', False) or preset_data.get('preserve_punctuation', False))
             self.always_highlight_phrases = list(preset_data.get('always_highlight_phrases', []))
+            self.dynamic_subs = bool(preset_data.get('dynamic_subs', False))
+            self.enable_animations = True
         else:
             self.preset_data = None
             self.layout = 'dual'
@@ -344,6 +446,8 @@ class DualStyler:
             self.stickers_cfg = {}
             self.keep_punctuation = False
             self.always_highlight_phrases = []
+            self.dynamic_subs = False
+            self.enable_animations = True
 
     @classmethod
     def from_preset(cls, preset_name_or_data: Any) -> 'DualStyler':
@@ -612,7 +716,7 @@ class DualStyler:
                 "path": anim_path,
                 "platform": "all",
                 "resource_id": res_id,
-                "third_resource_id": res_id,
+                "third_resource_id": str(anim_cfg.get('third_resource_id', res_id)),
                 "source_platform": 1,
                 "name": anim_name,
                 "category_id": cat_id,
@@ -1605,6 +1709,141 @@ class DualStyler:
                 if t.get('recognize_task_id') != 'step_badge' and t.get('id') not in removed_mat_ids
             ]
 
+    @staticmethod
+    def _strip_existing_sfx_tracks(draft_data: Dict[str, Any]) -> None:
+        """Elimina pistas previas gestionadas de SFX de subtítulos ('Efectos de Sonido', 'Efectos de Sonido 2+', 'Efectos de Sonido (Clicks)')."""
+        if not isinstance(draft_data, dict):
+            return
+        tracks = draft_data.get('tracks', [])
+        kept_tracks = []
+        for trk in tracks:
+            if trk.get('type') == 'audio':
+                t_name = str(trk.get('name') or '').strip()
+                if (
+                    t_name == 'Efectos de Sonido'
+                    or t_name == 'Efectos de Sonido (Clicks)'
+                    or re.fullmatch(r'Efectos de Sonido \d+', t_name)
+                ):
+                    continue
+            kept_tracks.append(trk)
+        draft_data['tracks'] = kept_tracks
+
+    def _recover_sequential_subtitles(
+        self,
+        project: CapCutProject,
+        is_all_uppercase: bool = False,
+    ) -> Tuple[List[Dict[str, Any]], bool]:
+        """
+        Recolecta los subtítulos secuenciales desde 1..N pistas de subtítulos,
+        eliminando duplicados solapados de Dual clásico y recortando capas
+        estiradas de Subs Dinámicos al inicio del siguiente bloque hablado.
+        """
+        text_track_indices = self._get_subtitle_text_track_indices(project.data)
+        text_tracks = [project.data['tracks'][i] for i in text_track_indices]
+
+        is_multi_layered = False
+        if len(text_tracks) >= 2:
+            t0_intervals = [
+                (s['target_timerange']['start'], s['target_timerange']['start'] + s['target_timerange']['duration'])
+                for s in text_tracks[0].get('segments', [])
+            ]
+            for extra_trk in text_tracks[1:]:
+                for s in extra_trk.get('segments', []):
+                    st_e = s['target_timerange']['start']
+                    et_e = st_e + s['target_timerange']['duration']
+                    for st0, et0 in t0_intervals:
+                        if max(st0, st_e) < min(et0, et_e):
+                            is_multi_layered = True
+                            break
+                    if is_multi_layered:
+                        break
+                if is_multi_layered:
+                    break
+
+        if is_multi_layered:
+            first_text_idx = text_track_indices[0]
+            sub_idx_set = set(text_track_indices)
+            top_subs = [s for s in project.subtitles if s.track_index == first_text_idx]
+            other_subs = [s for s in project.subtitles if s.track_index in sub_idx_set and s.track_index != first_text_idx]
+
+            def _norm_alnum(t: str) -> str:
+                return re.sub(r'[^\wáéíóúÁÉÍÓÚñÑüÜ]+', ' ', (t or '').lower()).strip()
+
+            recovered_subs = []
+            for s2 in other_subs:
+                n2 = _norm_alnum(s2.text)
+                if not n2:
+                    continue
+                s2_st, s2_et = s2.start_us, s2.start_us + s2.duration_us
+                duplicated = False
+                for s0 in top_subs:
+                    s0_st, s0_et = s0.start_us, s0.start_us + s0.duration_us
+                    if max(s0_st, s2_st) < min(s0_et, s2_et) + 150000:
+                        n0 = _norm_alnum(s0.text)
+                        if n2 == n0 or re.search(r'(?<!\w)' + re.escape(n2) + r'(?!\w)', n0):
+                            duplicated = True
+                            break
+                if not duplicated:
+                    recovered_subs.append(s2)
+            subs = top_subs + recovered_subs
+        else:
+            subs = list(project.subtitles)
+
+        subs = sorted(subs, key=lambda s: (s.start_us, s.track_index))
+        if not subs:
+            return [], is_multi_layered
+
+        UNFINISHED_ENDINGS = {
+            'el', 'la', 'los', 'las', 'un', 'una', 'unos', 'unas',
+            'de', 'del', 'a', 'al', 'en', 'con', 'por', 'para', 'sin', 'sobre', 'tras',
+            'hacia', 'hasta', 'desde', 'contra', 'entre',
+            'y', 'e', 'ni', 'o', 'u', 'que', 'pero', 'aunque', 'porque', 'como', 'cuando', 'donde', 'si'
+        }
+
+        raw_items: List[Dict[str, Any]] = []
+        for idx, s in enumerate(subs):
+            is_start = True
+            if idx > 0 and raw_items:
+                prev_txt = raw_items[-1]['text'].strip()
+                prev_words = prev_txt.split()
+                if prev_words and prev_words[-1].lower().rstrip('?!,.:;') in UNFINISHED_ENDINGS:
+                    is_start = False
+            txt = clean_subtitle_text(s.text, is_sentence_start=is_start, keep_punctuation=getattr(self, 'keep_punctuation', False))
+            if is_all_uppercase:
+                txt = txt.upper()
+            w_data = s.text_material.get('words')
+            if is_all_uppercase and w_data and isinstance(w_data, dict) and 'text' in w_data:
+                w_data = copy.deepcopy(w_data)
+                w_data['text'] = [w.upper() for w in w_data.get('text', [])]
+            if txt and s.duration_us > 0:
+                raw_items.append({
+                    'index': len(raw_items),
+                    'item': s,
+                    'text': txt,
+                    'orig_text': s.text,
+                    'raw_asr_text': s.text,
+                    'start': s.start_us,
+                    'end': s.start_us + s.duration_us,
+                    'duration': s.duration_us,
+                    'words': w_data
+                })
+
+        if is_multi_layered and len(raw_items) > 1:
+            for k in range(len(raw_items) - 1):
+                if raw_items[k]['end'] > raw_items[k + 1]['start'] and raw_items[k]['start'] < raw_items[k + 1]['start']:
+                    raw_items[k]['end'] = raw_items[k + 1]['start']
+                    raw_items[k]['duration'] = raw_items[k]['end'] - raw_items[k]['start']
+                    # Keep 1-slot synthetic word end_time consistent with trimmed duration
+                    wd = raw_items[k].get('words')
+                    if isinstance(wd, dict) and len(wd.get('end_time') or []) == 1:
+                        wd = copy.deepcopy(wd)
+                        wd['end_time'][0] = min(int(wd['end_time'][0]), max(1, int(raw_items[k]['duration'] // 1000)))
+                        raw_items[k]['words'] = wd
+
+        for idx, it in enumerate(raw_items):
+            it['index'] = idx
+        return raw_items, is_multi_layered
+
     def _resolve_openrouter_client(
         self,
         highlighter: Optional[Any] = None,
@@ -2271,13 +2510,29 @@ class DualStyler:
         max_pacing_sec: float = 5.0,
         max_chars_per_line: int = HARD_MAX_LINE_CHARS,
         max_words_per_line: int = 3,
-        log_fn=None
+        log_fn=None,
+        dynamic_subs: Optional[bool] = None,
     ) -> Tuple[int, int]:
         """
         Acoustically locked subtitle generator:
+        - If dynamic_subs is enabled: executes multi-layer Dynamic Subs styling across any doctor preset.
         - If layout == 'inline': executes single-track inline rich-text styling with descansos (e.g. Jose Podólogo).
         - If layout == 'dual': executes dual-track top/bottom styling.
         """
+        use_dynamic = bool(dynamic_subs) if dynamic_subs is not None else bool(getattr(self, 'dynamic_subs', False))
+        if use_dynamic:
+            return self.auto_dynamic_process(
+                project=project,
+                highlighter=highlighter,
+                openrouter_key=openrouter_key,
+                model=model,
+                min_pacing_sec=min_pacing_sec,
+                max_pacing_sec=max_pacing_sec,
+                max_chars_per_line=max_chars_per_line,
+                max_words_per_line=max_words_per_line,
+                log_fn=log_fn,
+            )
+
         if getattr(self, 'layout', 'dual') == 'inline':
             return self.auto_inline_process(
                 project=project,
@@ -2321,108 +2576,24 @@ class DualStyler:
         if (max_pacing_sec == 5.0 or max_pacing_sec is None) and 'max_seconds' in pacing_cfg:
             max_pacing_sec = float(pacing_cfg['max_seconds'])
 
-        # Reiniciar pistas previas de números de paso para idempotencia
+        # Reiniciar pistas previas de pasos y SFX gestionados para idempotencia
         self._strip_existing_step_tracks(project.data)
+        self._strip_existing_sfx_tracks(project.data)
         project._parse_subtitles()
-
-        # Check if project subtitle text tracks are already styled into dual layers (Track 0 top, Track 1 bottom with temporal overlap)
-        # or if they are separate sequential tracks generated in batches by the user.
-        text_track_indices = self._get_subtitle_text_track_indices(project.data)
-        text_tracks = [project.data['tracks'][i] for i in text_track_indices]
-        is_already_dual = False
-        if len(text_tracks) >= 2:
-            t0_intervals = [(s['target_timerange']['start'], s['target_timerange']['start'] + s['target_timerange']['duration']) for s in text_tracks[0].get('segments', [])]
-            t1_intervals = [(s['target_timerange']['start'], s['target_timerange']['start'] + s['target_timerange']['duration']) for s in text_tracks[1].get('segments', [])]
-            for st1, et1 in t1_intervals:
-                for st0, et0 in t0_intervals:
-                    if max(st0, st1) < min(et0, et1):
-                        is_already_dual = True
-                        break
-                if is_already_dual:
-                    break
-
-        if is_already_dual:
-            first_text_idx = text_track_indices[0]
-            top_subs = [s for s in project.subtitles if s.track_index == first_text_idx]
-            other_subs = [s for s in project.subtitles if s.track_index != first_text_idx]
-
-            def _norm_alnum(t: str) -> str:
-                return re.sub(r'[^\wáéíóúÁÉÍÓÚñÑüÜ]+', ' ', (t or '').lower()).strip()
-
-            recovered_subs = []
-            for s2 in other_subs:
-                n2 = _norm_alnum(s2.text)
-                if not n2:
-                    continue
-                s2_st, s2_et = s2.start_us, s2.start_us + s2.duration_us
-                duplicated = False
-                for s0 in top_subs:
-                    s0_st, s0_et = s0.start_us, s0.start_us + s0.duration_us
-                    if max(s0_st, s2_st) < min(s0_et, s2_et) + 150000:
-                        n0 = _norm_alnum(s0.text)
-                        if n2 in n0:
-                            duplicated = True
-                            break
-                if not duplicated:
-                    recovered_subs.append(s2)
-            subs = top_subs + recovered_subs
-        else:
-            subs = project.subtitles
-
-        subs = sorted(subs, key=lambda s: s.start_us)
-
-        if not subs:
-            logger.warning("No subtitles found to process.")
-            return 0, 0
-
-        UNFINISHED_ENDINGS = {
-            'el', 'la', 'los', 'las', 'un', 'una', 'unos', 'unas',
-            'de', 'del', 'a', 'al', 'en', 'con', 'por', 'para', 'sin', 'sobre', 'tras',
-            'hacia', 'hasta', 'desde', 'contra', 'entre',
-            'y', 'e', 'ni', 'o', 'u', 'que', 'pero', 'aunque', 'porque', 'como', 'cuando', 'donde', 'si'
-        }
 
         is_all_uppercase = (
             (self.default_style.get('uppercase', False) and self.highlight_style.get('uppercase', False))
             or (self.preset_data and self.preset_data.get('uppercase', False))
         )
 
-        raw_items = []
-        for idx, s in enumerate(subs):
-            is_start = True
-            if idx > 0 and raw_items:
-                prev_txt = raw_items[-1]['text'].strip()
-                prev_words = prev_txt.split()
-                if prev_words and prev_words[-1].lower().rstrip('?!,.:;') in UNFINISHED_ENDINGS:
-                    is_start = False
-            txt = clean_subtitle_text(s.text, is_sentence_start=is_start, keep_punctuation=getattr(self, 'keep_punctuation', False))
-            if is_all_uppercase:
-                txt = txt.upper()
-            w_data = s.text_material.get('words')
-            if is_all_uppercase and w_data and isinstance(w_data, dict) and 'text' in w_data:
-                w_data = copy.deepcopy(w_data)
-                w_data['text'] = [w.upper() for w in w_data.get('text', [])]
-            if txt and s.duration_us > 0:
-                raw_items.append({
-                    'index': idx,
-                    'item': s,
-                    'text': txt,
-                    'orig_text': s.text,
-                    'raw_asr_text': s.text,
-                    'start': s.start_us,
-                    'end': s.start_us + s.duration_us,
-                    'duration': s.duration_us,
-                    'words': w_data
-                })
+        raw_items, is_already_dual = self._recover_sequential_subtitles(
+            project,
+            is_all_uppercase=is_all_uppercase,
+        )
 
         if not raw_items:
+            logger.warning("No subtitles found to process.")
             return 0, 0
-
-        if is_already_dual and len(raw_items) > 1:
-            for k in range(len(raw_items) - 1):
-                if raw_items[k]['end'] > raw_items[k + 1]['start'] and raw_items[k]['start'] < raw_items[k + 1]['start']:
-                    raw_items[k]['end'] = raw_items[k + 1]['start']
-                    raw_items[k]['duration'] = raw_items[k]['end'] - raw_items[k]['start']
 
         # Consolidate split numbers and convert words to digits
         eff_max_chars = int(self.margins.get('max_chars_per_line') or max_chars_per_line or HARD_MAX_LINE_CHARS)
@@ -3134,6 +3305,8 @@ class DualStyler:
         duration_us: int = 866666,
         track_name: str = "Efectos de Sonido",
         effect_id: str = "6873506883139799041",
+        source_start_us: int = 0,
+        mat_duration_us: Optional[int] = None,
     ):
         """Injects a synchronized SFX audio track with full CapCut companion metadata."""
         if not start_times_us:
@@ -3159,7 +3332,7 @@ class DualStyler:
                 "unique_id": "",
                 "type": "sound",
                 "name": sound_name,
-                "duration": int(duration_us),
+                "duration": int(mat_duration_us if mat_duration_us is not None else duration_us),
                 "path": sound_path,
                 "category_name": "Favoritos",
                 "wave_points": [],
@@ -3267,7 +3440,7 @@ class DualStyler:
 
             eff_track['segments'].append({
                 "id": str(uuid.uuid4()).upper(),
-                "source_timerange": {"start": 0, "duration": CLICK_DUR},
+                "source_timerange": {"start": int(source_start_us), "duration": CLICK_DUR},
                 "target_timerange": {"start": st, "duration": CLICK_DUR},
                 "render_timerange": {"start": 0, "duration": 0},
                 "desc": "",
@@ -3328,12 +3501,29 @@ class DualStyler:
         sound_name: str = "Click_Mouse_Click_02(864360)",
         sound_path: str = ""
     ):
-        """Injects Click_Mouse_Click_02 sound effect on an audio track for each highlight timestamp."""
+        """Injects synchronized click SFX on an audio track (upgrading classic Click_Mouse_Click_02 to premium mechanical click)."""
         if not start_times_us:
             return
 
         start_times_us = self.filter_sound_fx_timestamps(start_times_us, draft_data=draft_data)
         if not start_times_us:
+            return
+
+        is_classic_click = (not sound_name) or ('click_mouse' in str(sound_name).lower())
+        if is_classic_click:
+            mech = DYNAMIC_ANIM_SOUND_PAIRS['aparicion_progresiva']['sound']
+            self._add_sound_track_fx(
+                draft_data=draft_data,
+                start_times_us=start_times_us,
+                volume=float(volume),
+                sound_name=mech['name'],
+                sound_path=resolve_dynamic_sound_path(mech['key']),
+                duration_us=int(mech['play_duration']),
+                track_name="Efectos de Sonido",
+                effect_id=mech['effect_id'],
+                source_start_us=int(mech['source_start']),
+                mat_duration_us=int(mech['mat_duration']),
+            )
             return
 
         if not sound_path or not os.path.isfile(sound_path):
@@ -3738,6 +3928,7 @@ class DualStyler:
         effective_max_chars = max_chars_per_line if (max_chars_per_line is not None and max_chars_per_line not in (18, HARD_MAX_LINE_CHARS)) else int(margin_cfg.get('max_chars_per_line', HARD_MAX_LINE_CHARS))
 
         self._strip_existing_step_tracks(project.data)
+        self._strip_existing_sfx_tracks(project.data)
         project._parse_subtitles()
 
         # 1. Read Track 0 speech subtitles (ignoring Pasos and user overlay tracks)
@@ -4116,6 +4307,7 @@ class DualStyler:
         eff_max_chars = max_chars_per_line if (max_chars_per_line is not None and max_chars_per_line not in (18, HARD_MAX_LINE_CHARS)) else int(margin_cfg.get('max_chars_per_line', HARD_MAX_LINE_CHARS))
 
         self._strip_existing_step_tracks(project.data)
+        self._strip_existing_sfx_tracks(project.data)
         project._parse_subtitles()
         preserved_text_ids, preserved_tmpl_ids, preserved_anim_ids = self._collect_preserved_overlay_ids(project.data)
 
@@ -5066,6 +5258,7 @@ class DualStyler:
         - Pista 0 (flag=1) aloja subtítulos generales; Pistas 1..4 (flag=0) alojan los 4 peldaños de escalera.
         """
         self._strip_existing_step_tracks(project.data)
+        self._strip_existing_sfx_tracks(project.data)
         project._parse_subtitles()
         preserved_text_ids, preserved_tmpl_ids, _ = self._collect_preserved_overlay_ids(project.data)
 
@@ -5629,3 +5822,1470 @@ class DualStyler:
         if log_fn:
             log_fn(f"[+] Preset Dentok aplicado: {len(general_segments)} subtítulos generales, {highlight_count} tarjeta(s) en escalera.")
         return len(raw_items), highlight_count
+
+    def _get_doctor_default_anim_cfg(self, hl_style: Dict[str, Any]) -> Dict[str, Any]:
+        """
+        Obtiene la animación de entrada propia del preset del doctor (si existe y no es 'loop').
+        Si el preset no trae animación propia (ej. Gala, Carrillo, Juan), usa Aparición progresiva.
+        """
+        candidates = [
+            (hl_style or {}).get('animation'),
+            (self.highlight_style or {}).get('animation'),
+            ((self.preset_data or {}).get('bottom') or {}).get('animation'),
+            ((self.preset_data or {}).get('escalera') or {}).get('animation'),
+        ]
+        for cand in candidates:
+            if (
+                isinstance(cand, dict)
+                and cand.get('enabled', True)
+                and cand.get('resource_id')
+                and cand.get('type', 'in') != 'loop'
+            ):
+                cfg = copy.deepcopy(cand)
+                res_id = str(cfg['resource_id'])
+                cfg['enabled'] = True
+                cfg['resource_id'] = res_id
+                cfg['third_resource_id'] = str(cfg.get('third_resource_id', res_id))
+                cfg['category_id'] = cfg.get('category_id', 'ruchang')
+                cfg['category_name'] = cfg.get('category_name', 'Entrada')
+                cfg['type'] = cfg.get('type', 'in')
+                cfg['duration'] = int(cfg.get('duration', 333333))
+                cfg['path'] = cfg.get('path', '')
+                return cfg
+        return copy.deepcopy(DYNAMIC_ANIM_SOUND_PAIRS['aparicion_progresiva']['anim'])
+
+    def _resolve_dynamic_preset_styles(self) -> Dict[str, Any]:
+        """
+        Resuelve estilos Base y Highlight agnósticos al layout del preset activo
+        (dual, inline, template o dentok), conservando fuentes, colores, sombras y geometría base.
+        """
+        base_src = self.default_style or self.general_cfg or {}
+        base_style = copy.deepcopy(base_src) if isinstance(base_src, dict) else {}
+
+        if self.highlight_style and (self.highlight_style.get('font_path') or self.highlight_style.get('color')):
+            hl_src = self.highlight_style
+        elif self.highlight_cfg and (self.highlight_cfg.get('font_path') or self.highlight_cfg.get('color')):
+            hl_src = self.highlight_cfg
+        elif self.escalera_cfg and (self.escalera_cfg.get('font_path') or self.escalera_cfg.get('color')):
+            hl_src = self.escalera_cfg
+        else:
+            hl_src = base_style
+
+        hl_style = copy.deepcopy(hl_src) if isinstance(hl_src, dict) else copy.deepcopy(base_style)
+
+        # Complete missing visual defaults so text material creation works for every preset
+        if not base_style.get('font_path') and not (base_style.get('font') or {}).get('path'):
+            base_style['font_name'] = base_style.get('font_name', 'Montserrat Medium')
+            base_style['font_path'] = 'Montserrat-Medium.ttf'
+        if not base_style.get('color'):
+            base_style['color'] = '#FFFFFF'
+            base_style['rgb_color'] = [1.0, 1.0, 1.0]
+        base_size = float(base_style.get('font_size', 10.0))
+        base_style['font_size'] = base_size
+
+        if not hl_style.get('font_path') and not (hl_style.get('font') or {}).get('path'):
+            hl_style['font_name'] = base_style.get('font_name', 'PT Serif')
+            hl_style['font_path'] = base_style.get('font_path', 'PT Serif Regular.ttf')
+        if not hl_style.get('color'):
+            hl_style['color'] = '#F5D90E'
+            hl_style['rgb_color'] = [0.9607843160629272, 0.8509804010391235, 0.054901961237192154]
+        if 'font_size' not in hl_style:
+            hl_style['font_size'] = round(max(base_size + 2.5, base_size * 1.35), 2)
+        if not hl_style.get('shadow') and base_style.get('shadow'):
+            hl_style['shadow'] = copy.deepcopy(base_style['shadow'])
+        if self.preset_data and self.preset_data.get('uppercase', False):
+            base_style['uppercase'] = True
+            hl_style['uppercase'] = True
+
+        y_top = float(base_style.get('y', self.y_top if self.y_top is not None else Y_TOP_DEFAULT))
+        raw_y_bot = float(hl_style.get('y', self.y_bottom if self.y_bottom is not None else Y_BOTTOM_DEFAULT))
+        raw_dy = abs(y_top - raw_y_bot)
+        dy = max(0.064, min(0.095, raw_dy)) if raw_dy >= 0.03 else 0.068
+        y_bot = y_top - dy
+
+        base_scale = copy.deepcopy(self.top_scale or SCALE_DEFAULT)
+        hl_scale = copy.deepcopy(self.bot_scale or base_scale)
+        doctor_anim_cfg = self._get_doctor_default_anim_cfg(hl_style)
+
+        return {
+            'base_style': base_style,
+            'hl_style': hl_style,
+            'y_top': y_top,
+            'y_bot': y_bot,
+            'dy': dy,
+            'x_base': float(base_style.get('x', getattr(self, 'x_top', 0.0) or 0.0)),
+            'base_scale': base_scale,
+            'hl_scale': hl_scale,
+            'base_size': base_size,
+            'doctor_anim_cfg': doctor_anim_cfg,
+        }
+
+    @staticmethod
+    def _is_very_short_highlight_text(text: str) -> bool:
+        """True para palabras destacadas muy cortas de 1 sola palabra (<= 5 letras, ej. 'beige', 'paz', 'luz')."""
+        bare = _strip_edge_punct(str(text or '').strip())
+        return bool(bare and ' ' not in bare and len(bare) <= 5)
+
+    @staticmethod
+    def _compute_organized_hl_scale_mult(
+        text: str,
+        hl_style: Dict[str, Any],
+        is_top_row: bool = False,
+    ) -> float:
+        """
+        Ajusta automáticamente el tamaño de la destacada según su longitud (estilo Costa calida 3):
+        cortas más grandes para punch visual y largas compactadas para mantener márgenes limpios.
+        """
+        bare = _strip_edge_punct(str(text or '').strip())
+        clean_len = len(bare)
+        dyn_cfg = hl_style.get('dynamic_font_size') or {}
+        has_dyn_font = bool(dyn_cfg.get('enabled')) or (
+            'font_size_short' in hl_style
+            and 'font_size_long' in hl_style
+            and float(hl_style.get('font_size_short', 0)) > float(hl_style.get('font_size_long', 0))
+        )
+        if has_dyn_font:
+            if clean_len >= 16:
+                return 0.84
+            if clean_len >= 13:
+                return 0.90
+            return 1.00
+
+        if is_top_row:
+            if clean_len <= 5:
+                return 1.08
+            if clean_len <= 9:
+                return 1.00
+            if clean_len <= 13:
+                return 0.88
+            return 0.82
+
+        if clean_len <= 3:
+            return 1.38
+        if clean_len <= 5:
+            return 1.24
+        if clean_len <= 8:
+            return 1.12
+        if clean_len <= 11:
+            return 1.00
+        if clean_len <= 14:
+            return 0.85
+        return 0.82
+
+    @staticmethod
+    def _compute_closing_base_scale_mult(text: str) -> float:
+        """Amplía sutilmente la línea base de cierre en bloques dinámicos según su brevedad."""
+        clean_len = len(_strip_edge_punct(str(text or '').strip()))
+        if clean_len <= 8:
+            return 1.25
+        if clean_len <= 12:
+            return 1.16
+        if clean_len <= 16:
+            return 1.08
+        return 1.00
+
+    @staticmethod
+    def _organize_vertical_stack_positions(
+        rows_meta: List[Dict[str, Any]],
+        y_start: float,
+        dy: float,
+        base_size: float,
+    ) -> List[float]:
+        """
+        Organiza las posiciones verticales Y de un bloque de 2..4 filas proporcionalmente
+        a los tamaños reales de cada capa para evitar choques o huecos excesivos.
+        """
+        if not rows_meta:
+            return []
+        heights: List[float] = []
+        for rm in rows_meta:
+            f_sz = float(rm.get('font_size') or base_size)
+            sc = float(rm.get('scale_mult', 1.0))
+            rel = (f_sz / max(base_size, 1.0)) * sc
+            heights.append(max(0.88, min(2.0, rel)))
+
+        ys: List[float] = [float(y_start)]
+        for k in range(1, len(rows_meta)):
+            h_prev = heights[k - 1]
+            h_curr = heights[k]
+            prev_is_big_hl = bool(rows_meta[k - 1].get('is_hl') and h_prev >= 1.65)
+            gap_mult = max(
+                1.0,
+                0.38 * h_prev + 0.44 * h_curr + (0.28 if prev_is_big_hl else 0.04),
+            )
+            step_y = max(max(dy, 0.062), dy * gap_mult)
+            ys.append(ys[-1] - step_y)
+
+        # If a tall 3-4 line cascade drops past safe lower margin (-0.320), lift the whole stack gently
+        if len(ys) >= 2 and ys[-1] < -0.320:
+            lift = min(0.085, -0.320 - ys[-1])
+            ys = [y + lift for y in ys]
+
+        return [round(max(-0.34, min(0.25, y)), 6) for y in ys]
+
+    @staticmethod
+    def _clamp_dynamic_scale_and_x(
+        text_str: str,
+        style_cfg: Dict[str, Any],
+        base_scale: Dict[str, float],
+        scale_mult: float,
+        pos_x: float,
+        eff_max_chars: int,
+        is_all_uppercase: bool = False,
+        force_font_size: Optional[float] = None,
+    ) -> Tuple[Dict[str, float], float]:
+        """Clamps dynamic scale multipliers and horizontal offsets to keep text strictly inside safe margins."""
+        scale_out = copy.deepcopy(base_scale or SCALE_DEFAULT)
+        target_mult = float(scale_mult)
+
+        nom_size = float(style_cfg.get('font_size', 10.0) or 10.0)
+        used_size = float(force_font_size) if force_font_size is not None else get_effective_font_size(style_cfg, text_str)
+        size_ratio = (used_size / max(nom_size, 1.0)) if force_font_size is not None else 1.0
+
+        font_path_or_name = (style_cfg.get('font') or {}).get('path') or style_cfg.get('font_path', '')
+        upper_flag = bool(is_all_uppercase or style_cfg.get('uppercase', False))
+        vis_ratio = measure_visual_width_ratio(
+            text_str,
+            font_path_or_name=font_path_or_name,
+            max_chars=max(eff_max_chars, 16),
+            is_uppercase=upper_flag,
+        ) * target_mult * max(1.0, size_ratio * 0.92)
+
+        if vis_ratio > SAFE_MARGIN_VISUAL_MAX_RATIO:
+            adj = max(0.68, SAFE_MARGIN_VISUAL_MAX_RATIO / vis_ratio)
+            target_mult *= adj
+
+        if abs(pos_x) > 0.001:
+            half_width = min(0.75, 0.45 * vis_ratio)
+            max_abs_x = max(0.0, 0.78 - half_width)
+            if abs(pos_x) > max_abs_x:
+                pos_x = max_abs_x if pos_x > 0 else -max_abs_x
+
+        if isinstance(scale_out, dict) and 'x' in scale_out and 'y' in scale_out:
+            scale_out['x'] = round(float(scale_out['x']) * target_mult, 6)
+            scale_out['y'] = round(float(scale_out['y']) * target_mult, 6)
+        return scale_out, round(float(pos_x), 6)
+
+    @staticmethod
+    def _slice_words_for_subtext(
+        item: Dict[str, Any],
+        sub_text: str,
+        start_us: int,
+        end_us: int,
+    ) -> Optional[Dict[str, Any]]:
+        """Extracts proportional word metadata slice matching sub_text inside item."""
+        orig_toks = _extract_word_tokens(item) if isinstance(item, dict) and item.get('words') else []
+        sub_words = sub_text.split()
+        if not sub_words:
+            return None
+        dur_ms = max(1, int((end_us - start_us) // 1000))
+        if not orig_toks:
+            return {'start_time': [0], 'end_time': [dur_ms], 'text': [sub_text]}
+
+        seg_bares = [_strip_edge_punct(w).lower() for w in sub_words]
+        orig_bares = [_strip_edge_punct(t['word']).lower() for t in orig_toks]
+        matched_toks = None
+        for off in range(len(orig_bares) - len(seg_bares) + 1):
+            if orig_bares[off:off + len(seg_bares)] == seg_bares:
+                matched_toks = orig_toks[off:off + len(seg_bares)]
+                break
+        if not matched_toks:
+            return {'start_time': [0], 'end_time': [dur_ms], 'text': [sub_text]}
+
+        w_text: List[str] = []
+        w_start: List[int] = []
+        w_end: List[int] = []
+        base_us = int(start_us)
+        for idx_t, tok in enumerate(matched_toks):
+            if idx_t > 0:
+                w_text.append(' ')
+                w_start.append(max(0, (matched_toks[idx_t - 1]['end_us'] - base_us) // 1000))
+                w_end.append(max(0, (tok['start_us'] - base_us) // 1000))
+            w_text.append(tok['word'])
+            w_start.append(max(0, (tok['start_us'] - base_us) // 1000))
+            w_end.append(max(0, (tok['end_us'] - base_us) // 1000))
+        return {'text': w_text, 'start_time': w_start, 'end_time': w_end}
+
+    def _match_dynamic_highlight_in_item(
+        self,
+        curr_text: str,
+        phrases_to_highlight: List[Any],
+        forced_phrases: List[str],
+        eff_max_hl_chars: int,
+        is_all_uppercase: bool = False,
+    ) -> Tuple[Optional[str], str, bool]:
+        """Matches forced brand phrase or AI/heuristic highlight inside curr_text."""
+        if forced_phrases:
+            f_match = self._match_forced_highlight(curr_text, forced_phrases, all_upper=is_all_uppercase)
+            if f_match:
+                return f_match, 'normal', True
+
+        low_curr = curr_text.lower()
+        for entry in phrases_to_highlight:
+            if isinstance(entry, dict):
+                p = entry.get('phrase', '')
+                tone = entry.get('tone', 'normal')
+            else:
+                p = str(entry)
+                tone = 'normal'
+            p_clean = sanitize_highlight_phrase(p, max_chars=eff_max_hl_chars)
+            if not p_clean or p_clean.lower() in SPANISH_STOPWORDS:
+                continue
+            low_p = p_clean.lower()
+            if low_p in low_curr and len(p_clean) <= eff_max_hl_chars:
+                is_whole = bool(re.search(r'(?<!\w)' + re.escape(low_p) + r'(?!\w)', low_curr))
+                is_stem = False
+                if not is_whole and len(low_p) >= 4:
+                    idx_m = low_curr.find(low_p)
+                    s_i, e_i = idx_m, idx_m + len(low_p)
+                    while s_i > 0 and not curr_text[s_i - 1].isspace():
+                        s_i -= 1
+                    while e_i < len(curr_text) and not curr_text[e_i].isspace():
+                        e_i += 1
+                    tok_bare = re.sub(r'^[¿¡"\'\(\[\{.,;:?!]+|[¿¡"\'\)\]\},.;:?!]+$', '', curr_text[s_i:e_i].lower())
+                    if tok_bare.startswith(low_p) and len(tok_bare) <= len(low_p) + 2:
+                        is_stem = True
+                if is_whole or is_stem:
+                    hl_words = p_clean.split()
+                    if hl_words and not all(is_weak_highlight_word(w) for w in hl_words):
+                        return p_clean, tone, False
+            elif (
+                len(curr_text.strip()) >= 3
+                and len(curr_text.strip()) <= eff_max_hl_chars
+                and re.search(r'(?<!\w)' + re.escape(curr_text.strip().lower()) + r'(?!\w)', low_p)
+            ):
+                cand = sanitize_highlight_phrase(curr_text.strip(), max_chars=eff_max_hl_chars)
+                if cand and not all(is_weak_highlight_word(w) for w in cand.split()):
+                    return cand, tone, False
+        return None, 'normal', False
+
+    def _prepare_dynamic_chunks(
+        self,
+        raw_items: List[Dict[str, Any]],
+        base_style: Dict[str, Any],
+        eff_max_chars: int,
+        eff_max_words: int,
+        eff_max_hl_chars: int,
+        phrases_to_highlight: List[Any],
+        forced_phrases: List[str],
+        is_all_uppercase: bool = False,
+        keep_punctuation_override: Optional[bool] = None,
+    ) -> List[Dict[str, Any]]:
+        """
+        Splits overly wide items, extracts intra-segment [prefix] + [highlight] + [suffix]
+        acoustically so multi-layer blocks have crisp 1-3 word steps, and ensures highlight coverage.
+        """
+        keep_punc = bool(keep_punctuation_override) if keep_punctuation_override is not None else getattr(self, 'keep_punctuation', False)
+        font_cfg = base_style.get('font_path', '')
+        compact_items: List[Dict[str, Any]] = []
+        for it in raw_items:
+            pieces = split_wide_segment_for_safe_margins(
+                it,
+                max_chars=eff_max_chars,
+                max_words=eff_max_words,
+                font_path=font_cfg,
+                is_uppercase=is_all_uppercase,
+                keep_punctuation=keep_punc,
+            )
+            for p in pieces:
+                p_txt = clean_subtitle_text(p.get('text', ''), preserve_case=is_all_uppercase, keep_punctuation=keep_punc)
+                if not p_txt or int(p.get('end', 0)) <= int(p.get('start', 0)):
+                    continue
+                compact_items.append({
+                    'text': p_txt,
+                    'start': int(p['start']),
+                    'end': int(p['end']),
+                    'duration': int(p['end']) - int(p['start']),
+                    'words': p.get('words'),
+                })
+
+        chunks: List[Dict[str, Any]] = []
+        for curr in compact_items:
+            curr_text = curr['text']
+            curr_start = curr['start']
+            curr_end = curr['end']
+            curr_dur = curr['duration']
+
+            matched_hl, matched_tone, is_forced = self._match_dynamic_highlight_in_item(
+                curr_text,
+                phrases_to_highlight=phrases_to_highlight,
+                forced_phrases=forced_phrases,
+                eff_max_hl_chars=eff_max_hl_chars,
+                is_all_uppercase=is_all_uppercase,
+            )
+            if not matched_hl:
+                chunks.append({
+                    'text': curr_text,
+                    'start': curr_start,
+                    'end': curr_end,
+                    'duration': curr_dur,
+                    'words': curr.get('words'),
+                    'is_hl': False,
+                    'tone': 'normal',
+                    'is_forced': False,
+                })
+                continue
+
+            low_curr = curr_text.lower()
+            hl_idx = low_curr.find(matched_hl.lower())
+            if hl_idx != -1:
+                hl_s_i = hl_idx
+                hl_e_i = hl_idx + len(matched_hl)
+                while hl_s_i > 0 and not curr_text[hl_s_i - 1].isspace():
+                    hl_s_i -= 1
+                while hl_e_i < len(curr_text) and not curr_text[hl_e_i].isspace():
+                    hl_e_i += 1
+                matched_hl = curr_text[hl_s_i:hl_e_i]
+                prefix_raw = curr_text[:hl_s_i]
+                suffix_raw = curr_text[hl_e_i:]
+            else:
+                prefix_raw = ""
+                suffix_raw = ""
+
+            if prefix_raw.strip() and not re.search(r'[\wáéíóúÁÉÍÓÚñÑüÜ]', prefix_raw):
+                matched_hl = f"{prefix_raw.strip()}{matched_hl}"
+                prefix_raw = ""
+            if suffix_raw.strip() and not re.search(r'[\wáéíóúÁÉÍÓÚñÑüÜ]', suffix_raw):
+                matched_hl = f"{matched_hl}{suffix_raw.strip()}"
+                suffix_raw = ""
+
+            prefix = clean_subtitle_text(prefix_raw, preserve_case=is_all_uppercase, keep_punctuation=keep_punc)
+            suffix = clean_subtitle_text(suffix_raw, preserve_case=is_all_uppercase, keep_punctuation=keep_punc)
+            hl_txt = clean_subtitle_text(matched_hl, preserve_case=is_all_uppercase, keep_punctuation=keep_punc)
+            if forced_phrases:
+                hl_txt = self._normalize_forced_brand_text(hl_txt, forced_phrases, all_upper=is_all_uppercase)
+
+            hl_start, hl_end = find_phrase_timing(curr_start, curr_dur, curr.get('words'), curr_text, matched_hl)
+
+            # Attach tiny dangling single-token suffix if < 350ms or bare orphan word so no stray fragment flashes
+            if suffix:
+                suf_bare = _strip_edge_punct(suffix).lower()
+                if len(suffix.split()) == 1 and (suf_bare in STRICT_ORPHAN_WORDS or (curr_end - hl_end) < 280000):
+                    if not prefix:
+                        hl_txt = f"{hl_txt} {suffix}".strip()
+                        suffix = ""
+                        hl_end = curr_end
+
+            if prefix and hl_start > curr_start + 120000 and curr_end > hl_start + 140000:
+                p_end = min(hl_start, curr_end - 140000)
+                chunks.append({
+                    'text': prefix,
+                    'start': curr_start,
+                    'end': p_end,
+                    'duration': p_end - curr_start,
+                    'words': self._slice_words_for_subtext(curr, prefix, curr_start, p_end),
+                    'is_hl': False,
+                    'tone': 'normal',
+                    'is_forced': False,
+                })
+                mid_end = min(hl_end, curr_end) if (suffix and curr_end - hl_end >= 220000) else curr_end
+                mid_end = max(p_end + 140000, mid_end)
+                chunks.append({
+                    'text': hl_txt,
+                    'start': p_end,
+                    'end': mid_end,
+                    'duration': mid_end - p_end,
+                    'words': self._slice_words_for_subtext(curr, hl_txt, p_end, mid_end),
+                    'is_hl': True,
+                    'tone': matched_tone,
+                    'is_forced': is_forced,
+                })
+                if suffix and mid_end < curr_end - 180000:
+                    chunks.append({
+                        'text': suffix,
+                        'start': mid_end,
+                        'end': curr_end,
+                        'duration': curr_end - mid_end,
+                        'words': self._slice_words_for_subtext(curr, suffix, mid_end, curr_end),
+                        'is_hl': False,
+                        'tone': 'normal',
+                        'is_forced': False,
+                    })
+            elif suffix and hl_end < curr_end - 220000 and hl_end > curr_start + 140000:
+                chunks.append({
+                    'text': hl_txt,
+                    'start': curr_start,
+                    'end': hl_end,
+                    'duration': hl_end - curr_start,
+                    'words': self._slice_words_for_subtext(curr, hl_txt, curr_start, hl_end),
+                    'is_hl': True,
+                    'tone': matched_tone,
+                    'is_forced': is_forced,
+                })
+                chunks.append({
+                    'text': suffix,
+                    'start': hl_end,
+                    'end': curr_end,
+                    'duration': curr_end - hl_end,
+                    'words': self._slice_words_for_subtext(curr, suffix, hl_end, curr_end),
+                    'is_hl': False,
+                    'tone': 'normal',
+                    'is_forced': False,
+                })
+            else:
+                chunks.append({
+                    'text': curr_text,
+                    'start': curr_start,
+                    'end': curr_end,
+                    'duration': curr_dur,
+                    'words': curr.get('words'),
+                    'is_hl': True,
+                    'tone': matched_tone,
+                    'is_forced': is_forced,
+                })
+
+        # Ensure rhythmic density: never leave > 4.2s dry spell of >= 4 chunks with zero highlight candidates
+        last_hl_end = 0
+        for idx, ch in enumerate(chunks):
+            if ch['is_hl']:
+                last_hl_end = ch['end']
+                continue
+            if idx >= 1 and (ch['start'] - last_hl_end) >= 4_200_000:
+                words_in_ch = ch['text'].split()
+                strong = [
+                    w for w in words_in_ch
+                    if not is_weak_highlight_word(w)
+                    and len(_strip_edge_punct(w)) >= 4
+                ]
+                if strong and len(words_in_ch) <= 2:
+                    ch['is_hl'] = True
+                    last_hl_end = ch['end']
+
+        return chunks
+
+    @staticmethod
+    def _dynamic_window_contiguous(
+        chunks: List[Dict[str, Any]],
+        start_idx: int,
+        count: int,
+        max_total_us: int,
+        is_all_uppercase: bool = False,
+    ) -> bool:
+        """
+        True solo si chunks[start_idx : start_idx + count] forman parte de la MISMA oración/cláusula
+        continua, evitando combinar el final de una frase con el inicio de la siguiente.
+        """
+        if start_idx + count > len(chunks):
+            return False
+        total_dur = chunks[start_idx + count - 1]['end'] - chunks[start_idx]['start']
+        if total_dur <= 0 or total_dur > max_total_us:
+            return False
+
+        UNFINISHED_BRIDGE_WORDS = {
+            'de', 'del', 'en', 'a', 'al', 'con', 'por', 'para', 'sin', 'sobre', 'entre',
+            'y', 'e', 'o', 'u', 'que', 'se', 'me', 'te', 'le', 'nos', 'es', 'son',
+            'no', 'muy', 'más', 'tan', 'un', 'una', 'unos', 'unas', 'el', 'la', 'los', 'las',
+            'su', 'sus', 'tu', 'tus', 'mi', 'mis', 'este', 'esta', 'estos', 'estas',
+        }
+        NEW_CLAUSE_STARTERS = {
+            'empezamos', 'este', 'esta', 'estos', 'estas', 'ese', 'esa', 'esos', 'esas',
+            'aquí', 'ahora', 'entonces', 'además', 'pero', 'también', 'ideal', 'tenemos',
+            'convirtiendo', 'cabes', 'mira', 'cuando', 'si', 'porque', 'aunque',
+        }
+
+        for k in range(start_idx, start_idx + count - 1):
+            cur = chunks[k]
+            nxt = chunks[k + 1]
+            cur_stripped = cur['text'].rstrip()
+            nxt_stripped = nxt['text'].lstrip()
+
+            # 1. Nunca cruzar signos de puntuación de cierre o pausa entre cláusulas/enumeraciones
+            if cur_stripped.endswith(('.', '?', '!', ',', ';', ':')):
+                return False
+
+            # 2. Pausa respiratoria > 250ms suele marcar cambio de idea/oración
+            if (nxt['start'] - cur['end']) > 250_000:
+                return False
+
+            cur_words = cur_stripped.split()
+            nxt_words = nxt_stripped.split()
+            cur_last_bare = _strip_edge_punct(cur_words[-1]).lower() if cur_words else ''
+            nxt_first_bare = _strip_edge_punct(nxt_words[0]).lower() if nxt_words else ''
+
+            # 3. Inicio en mayúscula de nueva oración (cuando el preset no es todo mayúsculas)
+            if (
+                not is_all_uppercase
+                and nxt_stripped
+                and nxt_stripped[0].isupper()
+                and cur_last_bare not in UNFINISHED_BRIDGE_WORDS
+            ):
+                return False
+
+            # 4. Evitar pegar el inicio de una nueva cláusula/oración tras una palabra cerrada
+            if (
+                cur_last_bare not in UNFINISHED_BRIDGE_WORDS
+                and nxt_first_bare in NEW_CLAUSE_STARTERS
+            ):
+                return False
+
+        return True
+
+    def _build_dynamic_choreography(
+        self,
+        chunks: List[Dict[str, Any]],
+        dyn_styles: Dict[str, Any],
+        eff_max_chars: int,
+        is_all_uppercase: bool = False,
+    ) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
+        """
+        Coreografía dinámica fiel a Costa calida 3:
+        - La mayoría de las destacadas conservan el efecto propio del doctor (+ click mecánico premium).
+        - Las destacadas muy cortas (<= 5 caracteres) usan Mini zoom (+ 清脆上升双击) y escala ampliada.
+        - Los tamaños se ajustan según longitud y todas las filas se auto-organizan en Y sin choques.
+        - De vez en cuando se arman patrones de escalera (3A/3B/3C, Dual Invertido y Escalera 4 capas)
+          en oraciones destacadas continuas, intercalados con descansos neutros.
+        """
+        base_style = dyn_styles['base_style']
+        hl_style = dyn_styles['hl_style']
+        y_top = dyn_styles['y_top']
+        dy = dyn_styles['dy']
+        x_base = dyn_styles['x_base']
+        base_scale = dyn_styles['base_scale']
+        hl_scale = dyn_styles['hl_scale']
+        base_size = dyn_styles['base_size']
+        base_font_path = (base_style.get('font') or {}).get('path') or base_style.get('font_path', '')
+
+        text_events: List[Dict[str, Any]] = []
+        sound_events: List[Dict[str, Any]] = []
+
+        def _primary_hl_anim(text_str: str) -> str:
+            return 'mini_zoom' if self._is_very_short_highlight_text(text_str) else 'doctor_default'
+
+        def _sound_pair_valid(anim_key: Optional[str]) -> bool:
+            return bool(anim_key and (anim_key == 'doctor_default' or anim_key in DYNAMIC_ANIM_SOUND_PAIRS))
+
+        def _emit_layer(
+            chunk: Dict[str, Any],
+            end_us: int,
+            is_hl: bool,
+            pos_x: float,
+            pos_y: float,
+            scale_mult: float = 1.0,
+            anim_key: Optional[str] = None,
+            force_font_size: Optional[float] = None,
+            layer_order: int = 0,
+        ):
+            style_ref = copy.deepcopy(hl_style if is_hl else base_style)
+            if is_hl:
+                neg_col = style_ref.get('negative_color') or base_style.get('negative_color')
+                neg_rgb = style_ref.get('negative_rgb_color') or base_style.get('negative_rgb_color')
+                if neg_col and neg_rgb and (chunk.get('tone') == 'negative' or self._is_negative_term(chunk['text'])):
+                    style_ref['color'] = neg_col
+                    style_ref['rgb_color'] = neg_rgb
+
+            ref_scale = hl_scale if is_hl else base_scale
+            adj_scale, adj_x = self._clamp_dynamic_scale_and_x(
+                chunk['text'],
+                style_ref,
+                ref_scale,
+                scale_mult=scale_mult,
+                pos_x=pos_x,
+                eff_max_chars=eff_max_chars,
+                is_all_uppercase=is_all_uppercase,
+                force_font_size=force_font_size,
+            )
+            clamped_y = round(max(-0.34, min(0.25, float(pos_y))), 6)
+            st_us = int(chunk['start'])
+            et_us = max(st_us + 80_000, int(end_us))
+
+            text_events.append({
+                'text': chunk['text'],
+                'start': st_us,
+                'end': et_us,
+                'style_cfg': style_ref,
+                'is_highlight': is_hl,
+                'force_font_size': force_font_size,
+                'scale': adj_scale,
+                'x': adj_x,
+                'y': clamped_y,
+                'anim_key': anim_key,
+                'layer_order': layer_order,
+                'is_forced': bool(chunk.get('is_forced')),
+            })
+            if _sound_pair_valid(anim_key):
+                sound_events.append({
+                    'start': st_us,
+                    'anim_key': anim_key,
+                })
+
+        def _emit_organized_stack(specs: List[Dict[str, Any]], block_end_us: int, y_anchor: float = y_top):
+            """Calcula escalas y posiciones verticales organizadas para un bloque apilado de N filas."""
+            rows_meta: List[Dict[str, Any]] = []
+            for sp in specs:
+                st_cfg = hl_style if sp['is_hl'] else base_style
+                f_sz = float(sp.get('force_font_size') or get_effective_font_size(st_cfg, sp['chunk']['text']))
+                rows_meta.append({
+                    'is_hl': sp['is_hl'],
+                    'scale_mult': sp.get('scale_mult', 1.0),
+                    'font_size': f_sz,
+                })
+            ys = self._organize_vertical_stack_positions(rows_meta, y_start=y_anchor, dy=dy, base_size=base_size)
+            for idx_sp, sp in enumerate(specs):
+                _emit_layer(
+                    sp['chunk'],
+                    block_end_us,
+                    is_hl=sp['is_hl'],
+                    pos_x=sp.get('pos_x', x_base),
+                    pos_y=ys[idx_sp],
+                    scale_mult=sp.get('scale_mult', 1.0),
+                    anim_key=sp.get('anim_key'),
+                    force_font_size=sp.get('force_font_size'),
+                    layer_order=idx_sp,
+                )
+
+        n = len(chunks)
+        i = 0
+        # Abrir con 1 descanso neutro si no hay destacada forzada al inicio
+        rest_remaining = 1 if (n >= 5 and not chunks[0].get('is_forced') and not chunks[0].get('is_hl')) else 0
+        std_duals_since_special = 0
+        last_special_end_us = -5_000_000
+        last_staircase_end_us = -10_000_000
+        last_inverted_end_us = -5_000_000
+        triple_cycle = 0
+        last_special_pattern = ''
+
+        _INV_MODIFIER_STARTERS = {'de', 'del', 'en', 'con', 'sin', 'por', 'para', 'al'}
+
+        while i < n:
+            curr = chunks[i]
+
+            is_short_or_enum_hl = bool(
+                curr.get('is_hl')
+                and (
+                    self._is_very_short_highlight_text(curr['text'])
+                    or (i + 1 < n and chunks[i + 1].get('is_hl'))
+                )
+            )
+            if rest_remaining > 0 and not curr.get('is_forced') and not is_short_or_enum_hl:
+                _emit_layer(curr, curr['end'], is_hl=False, pos_x=x_base, pos_y=y_top, scale_mult=1.0, anim_key=None, layer_order=0)
+                i += 1
+                rest_remaining -= 1
+                continue
+
+            allow_special = (
+                (std_duals_since_special >= 2 and (curr['start'] - last_special_end_us) >= 4_500_000)
+                or (std_duals_since_special >= 1 and last_special_end_us < 0)
+                or (curr['start'] - last_special_end_us) >= 8_500_000
+            )
+
+            # 1. Escalera Clímax de 4 capas (de vez en cuando en oraciones continuas destacadas)
+            if (
+                allow_special
+                and last_special_pattern != 'staircase_4'
+                and (curr['start'] - last_staircase_end_us) >= 9_000_000
+                and self._dynamic_window_contiguous(chunks, i, 4, max_total_us=3_600_000, is_all_uppercase=is_all_uppercase)
+                and not chunks[i]['is_hl']
+                and len(chunks[i]['text']) <= 10
+                and (chunks[i + 2]['is_hl'] or chunks[i + 3]['is_hl'])
+            ):
+                c0, c1, c2, c3 = chunks[i], chunks[i + 1], chunks[i + 2], chunks[i + 3]
+                block_end = c3['end']
+                c0_size = round(base_size * 1.45, 2)
+                w0_ratio = measure_visual_width_ratio(c0['text'], base_font_path, max_chars=16, is_uppercase=is_all_uppercase) * 1.35
+                w1_ratio = measure_visual_width_ratio(c1['text'], base_font_path, max_chars=16, is_uppercase=is_all_uppercase)
+                x0_stair = round(max(-0.28, min(-0.12, -0.45 * abs(w1_ratio - w0_ratio * 0.45))), 4)
+                y_stair_start = min(0.10, y_top + dy * 1.15)
+
+                if c2['is_hl']:
+                    hl_sc = self._compute_organized_hl_scale_mult(c2['text'], hl_style)
+                    c3_sc = self._compute_closing_base_scale_mult(c3['text'])
+                    specs = [
+                        {'chunk': c0, 'is_hl': False, 'pos_x': x0_stair, 'scale_mult': 1.0, 'anim_key': None, 'force_font_size': c0_size},
+                        {'chunk': c1, 'is_hl': False, 'pos_x': -0.03, 'scale_mult': 1.0, 'anim_key': 'desenfoque_ascendente'},
+                        {'chunk': c2, 'is_hl': True, 'pos_x': 0.0, 'scale_mult': hl_sc, 'anim_key': _primary_hl_anim(c2['text'])},
+                        {'chunk': c3, 'is_hl': False, 'pos_x': 0.0, 'scale_mult': c3_sc, 'anim_key': 'mini_zoom'},
+                    ]
+                else:
+                    hl_sc = self._compute_organized_hl_scale_mult(c3['text'], hl_style)
+                    specs = [
+                        {'chunk': c0, 'is_hl': False, 'pos_x': x0_stair, 'scale_mult': 1.0, 'anim_key': None, 'force_font_size': c0_size},
+                        {'chunk': c1, 'is_hl': False, 'pos_x': -0.03, 'scale_mult': 1.0, 'anim_key': 'desenfoque_ascendente'},
+                        {'chunk': c2, 'is_hl': False, 'pos_x': 0.0, 'scale_mult': 1.08, 'anim_key': 'manifestar'},
+                        {'chunk': c3, 'is_hl': True, 'pos_x': 0.0, 'scale_mult': hl_sc, 'anim_key': _primary_hl_anim(c3['text'])},
+                    ]
+                _emit_organized_stack(specs, block_end_us=block_end, y_anchor=y_stair_start)
+                i += 4
+                std_duals_since_special = 0
+                last_special_end_us = block_end
+                last_staircase_end_us = block_end
+                last_special_pattern = 'staircase_4'
+                rest_remaining = 2 if (n - i) >= 5 else 1
+                continue
+
+            # 2. Cascada Triple en escalera vertical (de vez en cuando en oraciones continuas)
+            can_triple_mid = (
+                self._dynamic_window_contiguous(chunks, i, 3, max_total_us=2_900_000, is_all_uppercase=is_all_uppercase)
+                and not chunks[i]['is_hl']
+                and chunks[i + 1]['is_hl']
+                and not chunks[i + 2]['is_hl']
+            )
+            can_triple_end = (
+                self._dynamic_window_contiguous(chunks, i, 3, max_total_us=2_900_000, is_all_uppercase=is_all_uppercase)
+                and not chunks[i]['is_hl']
+                and not chunks[i + 1]['is_hl']
+                and chunks[i + 2]['is_hl']
+            )
+            if allow_special and (can_triple_mid or can_triple_end):
+                c0, c1, c2 = chunks[i], chunks[i + 1], chunks[i + 2]
+                block_end = c2['end']
+                if can_triple_mid:
+                    hl_sc = self._compute_organized_hl_scale_mult(c1['text'], hl_style)
+                    c2_sc = self._compute_closing_base_scale_mult(c2['text'])
+                    if triple_cycle % 2 == 0:
+                        # 3A: Base -> Highlight (Desenfoque ascendente + 棍子挥舞4) -> Base ampliada (Mini zoom + 清脆上升双击)
+                        specs = [
+                            {'chunk': c0, 'is_hl': False, 'pos_x': x_base, 'scale_mult': 1.0, 'anim_key': None},
+                            {'chunk': c1, 'is_hl': True, 'pos_x': 0.0, 'scale_mult': min(1.18, hl_sc), 'anim_key': 'desenfoque_ascendente'},
+                            {'chunk': c2, 'is_hl': False, 'pos_x': 0.0, 'scale_mult': min(1.14, c2_sc), 'anim_key': 'mini_zoom'},
+                        ]
+                        last_special_pattern = 'triple_3a'
+                    else:
+                        # 3B: Base -> Highlight (Mini zoom si corta / efecto doctor) -> Base ampliada (Manifestar + Unbrella_01)
+                        specs = [
+                            {'chunk': c0, 'is_hl': False, 'pos_x': x_base, 'scale_mult': 1.0, 'anim_key': None},
+                            {'chunk': c1, 'is_hl': True, 'pos_x': 0.0, 'scale_mult': hl_sc, 'anim_key': _primary_hl_anim(c1['text'])},
+                            {'chunk': c2, 'is_hl': False, 'pos_x': 0.0, 'scale_mult': c2_sc, 'anim_key': 'manifestar'},
+                        ]
+                        last_special_pattern = 'triple_3b'
+                    triple_cycle += 1
+                else:
+                    # 3C: Base -> Base (Manifestar + Unbrella_01) -> Highlight final (Mini zoom si corta / efecto doctor)
+                    hl_sc = self._compute_organized_hl_scale_mult(c2['text'], hl_style)
+                    specs = [
+                        {'chunk': c0, 'is_hl': False, 'pos_x': x_base, 'scale_mult': 1.0, 'anim_key': None},
+                        {'chunk': c1, 'is_hl': False, 'pos_x': 0.0, 'scale_mult': 1.0, 'anim_key': 'manifestar'},
+                        {'chunk': c2, 'is_hl': True, 'pos_x': 0.0, 'scale_mult': hl_sc, 'anim_key': _primary_hl_anim(c2['text'])},
+                    ]
+                    last_special_pattern = 'triple_3c'
+                _emit_organized_stack(specs, block_end_us=block_end, y_anchor=y_top)
+                i += 3
+                std_duals_since_special = 0
+                last_special_end_us = block_end
+                rest_remaining = 1
+                continue
+
+            # 3. Dual Invertido (Highlight arriba + complemento preposicional ampliado abajo, ej. "Lámparas" + "de diseño")
+            if (
+                curr['is_hl']
+                and (curr['start'] - last_inverted_end_us) >= 2_500_000
+                and self._dynamic_window_contiguous(chunks, i, 2, max_total_us=2_200_000, is_all_uppercase=is_all_uppercase)
+                and not chunks[i + 1]['is_hl']
+            ):
+                c0, c1 = chunks[i], chunks[i + 1]
+                c1_words = c1['text'].split()
+                c1_first = _strip_edge_punct(c1_words[0]).lower() if c1_words else ''
+                if len(c1_words) <= 2 and len(c1['text']) <= 16 and c1_first in _INV_MODIFIER_STARTERS:
+                    block_end = c1['end']
+                    hl_sc = self._compute_organized_hl_scale_mult(c0['text'], hl_style, is_top_row=True)
+                    c1_sc = self._compute_closing_base_scale_mult(c1['text'])
+                    specs = [
+                        {'chunk': c0, 'is_hl': True, 'pos_x': 0.0, 'scale_mult': hl_sc, 'anim_key': _primary_hl_anim(c0['text'])},
+                        {'chunk': c1, 'is_hl': False, 'pos_x': 0.0, 'scale_mult': c1_sc, 'anim_key': 'desenfoque_ascendente'},
+                    ]
+                    _emit_organized_stack(specs, block_end_us=block_end, y_anchor=y_top)
+                    i += 2
+                    std_duals_since_special += 1
+                    last_inverted_end_us = block_end
+                    rest_remaining = 1
+                    continue
+
+            # 4. Dual Clásico (mayoría de destacadas: Base arriba sin anim + Highlight con efecto del doctor o Mini zoom en cortas)
+            if (
+                not curr['is_hl']
+                and self._dynamic_window_contiguous(chunks, i, 2, max_total_us=2_400_000, is_all_uppercase=is_all_uppercase)
+                and chunks[i + 1]['is_hl']
+            ):
+                c0, c1 = chunks[i], chunks[i + 1]
+                block_end = c1['end']
+                hl_sc = self._compute_organized_hl_scale_mult(c1['text'], hl_style)
+                specs = [
+                    {'chunk': c0, 'is_hl': False, 'pos_x': x_base, 'scale_mult': 1.0, 'anim_key': None},
+                    {'chunk': c1, 'is_hl': True, 'pos_x': 0.0, 'scale_mult': hl_sc, 'anim_key': _primary_hl_anim(c1['text'])},
+                ]
+                _emit_organized_stack(specs, block_end_us=block_end, y_anchor=y_top)
+                i += 2
+                std_duals_since_special += 1
+                rest_remaining = 1
+                continue
+
+            # 5. Enumeración Rápida Solo (2 highlights cortos seguidos)
+            if (
+                curr['is_hl']
+                and self._dynamic_window_contiguous(chunks, i, 2, max_total_us=2_000_000, is_all_uppercase=is_all_uppercase)
+                and chunks[i + 1]['is_hl']
+            ):
+                c0, c1 = chunks[i], chunks[i + 1]
+                sc0 = self._compute_organized_hl_scale_mult(c0['text'], hl_style)
+                sc1 = self._compute_organized_hl_scale_mult(c1['text'], hl_style)
+                _emit_layer(c0, c0['end'], is_hl=True, pos_x=0.0, pos_y=y_top - dy * 0.22, scale_mult=sc0, anim_key=_primary_hl_anim(c0['text']), layer_order=0)
+                _emit_layer(c1, c1['end'], is_hl=True, pos_x=0.0, pos_y=y_top - dy * 0.22, scale_mult=sc1, anim_key=_primary_hl_anim(c1['text']), layer_order=0)
+                i += 2
+                std_duals_since_special += 1
+                rest_remaining = 1
+                continue
+
+            # 6. Highlight aislado (corta con Mini zoom, normal con efecto del doctor)
+            if curr['is_hl']:
+                sc = self._compute_organized_hl_scale_mult(curr['text'], hl_style)
+                _emit_layer(curr, curr['end'], is_hl=True, pos_x=0.0, pos_y=y_top - dy * 0.18, scale_mult=sc, anim_key=_primary_hl_anim(curr['text']), layer_order=0)
+                i += 1
+                std_duals_since_special += 1
+                rest_remaining = 1
+                continue
+
+            # Descanso neutro (1 capa en y_top, base_style, sin animación ni sonido)
+            _emit_layer(curr, curr['end'], is_hl=False, pos_x=x_base, pos_y=y_top, scale_mult=1.0, anim_key=None, layer_order=0)
+            i += 1
+
+        return text_events, sound_events
+
+    def _apply_dynamic_sound_events(
+        self,
+        draft_data: Dict[str, Any],
+        sound_events: List[Dict[str, Any]],
+        sound_pairs_by_key: Optional[Dict[str, Dict[str, Any]]] = None,
+    ) -> int:
+        """
+        Inyecta los SFX dinámicos emparejados 1-a-1 con cada animación (incluyendo 'doctor_default'
+        con click mecánico premium 单击机械键盘10 recortado 200ms), empaquetando segmentos sin solapamiento.
+        """
+        self._strip_existing_sfx_tracks(draft_data)
+        if not sound_events:
+            return 0
+
+        pairs_map = sound_pairs_by_key or DYNAMIC_ANIM_SOUND_PAIRS
+
+        materials = draft_data.setdefault('materials', {})
+        audios = materials.setdefault('audios', [])
+        speeds = materials.setdefault('speeds', [])
+        placeholder_infos = materials.setdefault('placeholder_infos', [])
+        beats = materials.setdefault('beats', [])
+        sound_channel_mappings = materials.setdefault('sound_channel_mappings', [])
+        vocal_separations = materials.setdefault('vocal_separations', [])
+
+        snd_mat_by_key: Dict[str, str] = {}
+        for anim_key, pair in pairs_map.items():
+            s_cfg = pair['sound']
+            s_name = s_cfg['name']
+            s_eff_id = s_cfg['effect_id']
+            s_path = resolve_dynamic_sound_path(s_cfg['key'])
+
+            existing_id = None
+            for a in audios:
+                if a.get('effect_id') == s_eff_id or a.get('name') == s_name or (s_path and a.get('path') == s_path):
+                    existing_id = a.get('id')
+                    a['path'] = s_path
+                    break
+
+            if not existing_id:
+                existing_id = str(uuid.uuid4()).upper()
+                audios.append({
+                    "id": existing_id,
+                    "unique_id": "",
+                    "type": "sound",
+                    "name": s_name,
+                    "duration": int(s_cfg['mat_duration']),
+                    "path": s_path,
+                    "category_name": s_cfg.get('category_name', 'Tendencias'),
+                    "wave_points": [],
+                    "music_id": "",
+                    "app_id": 1775,
+                    "text_id": "",
+                    "tone_type": "",
+                    "source_platform": 0,
+                    "video_id": "",
+                    "effect_id": s_eff_id,
+                    "resource_id": "",
+                    "third_resource_id": "",
+                    "category_id": s_cfg.get('category_id', ''),
+                    "intensifies_path": "",
+                    "formula_id": "",
+                    "check_flag": 1,
+                    "team_id": "",
+                    "local_material_id": "",
+                    "is_text_edit_overdub": False,
+                    "is_ugc": False,
+                    "is_ai_clone_tone": False,
+                    "is_ai_clone_tone_post": False,
+                    "source_from": "",
+                    "copyright_limit_type": "none",
+                    "aigc_history_id": "",
+                    "aigc_item_id": "",
+                    "music_source": "",
+                    "pgc_id": "",
+                    "pgc_name": "",
+                    "similiar_music_info": {"original_song_id": "", "original_song_name": ""},
+                    "ai_music_type": 0,
+                    "ai_music_enter_from": "",
+                    "lyric_type": 0,
+                    "tts_task_id": "",
+                    "tts_generate_scene": "",
+                    "ai_music_generate_scene": 0,
+                    "tts_benefit_info": {"benefit_type": "none", "benefit_log_id": "", "benefit_log_extra": "", "benefit_amount": -1},
+                    "tts_language_info": None,
+                })
+            snd_mat_by_key[anim_key] = existing_id
+
+        # Greedy interval packing onto minimal non-overlapping audio tracks
+        sorted_events = sorted(sound_events, key=lambda e: int(e['start']))
+        track_bins: List[Dict[str, Any]] = []
+        injected = 0
+
+        for ev in sorted_events:
+            anim_key = ev.get('anim_key')
+            pair = pairs_map.get(anim_key)
+            if not pair:
+                continue
+            s_cfg = pair['sound']
+            mat_id = snd_mat_by_key[anim_key]
+            st_us = int(ev['start'])
+            play_dur = int(s_cfg['play_duration'])
+            src_start = int(s_cfg['source_start'])
+            vol = float(s_cfg['volume'])
+            et_us = st_us + play_dur
+
+            chosen_bin = None
+            for tb in track_bins:
+                if tb['last_end'] <= st_us:
+                    chosen_bin = tb
+                    break
+            if chosen_bin is None:
+                trk_idx_num = len(track_bins) + 1
+                trk_name = "Efectos de Sonido" if trk_idx_num == 1 else f"Efectos de Sonido {trk_idx_num}"
+                chosen_bin = {
+                    'last_end': 0,
+                    'track': {
+                        "id": str(uuid.uuid4()).upper(),
+                        "type": "audio",
+                        "flag": 0,
+                        "attribute": 0,
+                        "name": trk_name,
+                        "is_default_name": (trk_idx_num == 1),
+                        "segments": [],
+                    },
+                }
+                track_bins.append(chosen_bin)
+
+            s_id = str(uuid.uuid4()).upper()
+            p_id = str(uuid.uuid4()).upper()
+            b_id = str(uuid.uuid4()).upper()
+            scm_id = str(uuid.uuid4()).upper()
+            vs_id = str(uuid.uuid4()).upper()
+
+            speeds.append({"id": s_id, "type": "speed", "mode": 0, "speed": 1.0, "curve_speed": None})
+            placeholder_infos.append({"id": p_id, "type": "placeholder_info", "meta_type": "none", "res_path": "", "res_text": "", "error_path": "", "error_text": ""})
+            beats.append({
+                "id": b_id,
+                "type": "beats",
+                "enable_ai_beats": False,
+                "gear": 404,
+                "gear_count": 0,
+                "mode": 404,
+                "user_beats": [],
+                "user_delete_ai_beats": None,
+                "ai_beats": {
+                    "melody_url": "",
+                    "melody_path": "",
+                    "beats_url": "https://sf16-web-music.capcutstatic.com/obj/tos-alisg-v-2774/66c66029df634795bcf4057f0dfadcb9",
+                    "beats_path": "",
+                    "melody_percents": [0.0],
+                    "beat_speed_infos": [],
+                },
+            })
+            sound_channel_mappings.append({"id": scm_id, "type": "none", "audio_channel_mapping": 0, "is_config_open": False})
+            vocal_separations.append({"id": vs_id, "type": "vocal_separation", "choice": 0, "removed_sounds": [], "time_range": None, "production_path": "", "final_algorithm": "", "enter_from": ""})
+
+            chosen_bin['track']['segments'].append({
+                "id": str(uuid.uuid4()).upper(),
+                "source_timerange": {"start": src_start, "duration": play_dur},
+                "target_timerange": {"start": st_us, "duration": play_dur},
+                "render_timerange": {"start": 0, "duration": 0},
+                "desc": "",
+                "state": 0,
+                "speed": 1.0,
+                "is_loop": False,
+                "is_tone_modify": False,
+                "reverse": False,
+                "intensifies_audio": False,
+                "cartoon": False,
+                "volume": vol,
+                "last_nonzero_volume": 1.0,
+                "clip": None,
+                "uniform_scale": None,
+                "material_id": mat_id,
+                "extra_material_refs": [s_id, p_id, b_id, scm_id, vs_id],
+                "render_index": 0,
+                "keyframe_refs": [],
+                "enable_lut": False,
+                "enable_adjust": False,
+                "enable_hsl": False,
+                "visible": True,
+                "group_id": "",
+                "enable_color_curves": True,
+                "enable_hsl_curves": True,
+                "track_render_index": 0,
+                "hdr_settings": None,
+                "hdr_vivid_settings": None,
+                "enable_color_wheels": True,
+                "track_attribute": 0,
+                "is_placeholder": False,
+                "template_id": "",
+                "enable_smart_color_adjust": False,
+                "template_scene": "default",
+                "common_keyframes": [],
+                "caption_info": None,
+                "responsive_layout": {"enable": False, "target_follow": "", "size_layout": 0, "horizontal_pos_layout": 0, "vertical_pos_layout": 0},
+                "enable_color_match_adjust": False,
+                "enable_color_correct_adjust": False,
+                "enable_adjust_mask": False,
+                "raw_segment_id": "",
+                "lyric_keyframes": None,
+                "enable_video_mask": True,
+                "digital_human_template_group_id": "",
+                "color_correct_alg_result": "",
+                "source": "segmentsourcenormal",
+                "enable_mask_stroke": False,
+                "enable_mask_shadow": False,
+                "enable_color_adjust_pro": False,
+                "segment_color_tag": "",
+            })
+            chosen_bin['last_end'] = et_us
+            injected += 1
+
+        tracks = draft_data.setdefault('tracks', [])
+        for tb in track_bins:
+            tracks.append(tb['track'])
+        return injected
+
+    def auto_dynamic_process(
+        self,
+        project: CapCutProject,
+        highlighter=None,
+        openrouter_key: Optional[str] = None,
+        model: Optional[str] = None,
+        min_pacing_sec: Optional[float] = None,
+        max_pacing_sec: Optional[float] = None,
+        max_chars_per_line: Optional[int] = None,
+        max_words_per_line: Optional[int] = None,
+        log_fn=None,
+    ) -> Tuple[int, int]:
+        """
+        Motor 'Subs dinámicos' (basado en Costa calida 3, compatible con cualquier preset):
+        - Preserva fuentes, colores, sombras y geometría base del preset seleccionado.
+        - Alterna descansos neutros (1 capa) con bloques multicapa (Dual Clásico, Dual Invertido,
+          Cascada Triple 3A/3B/3C, Escalera Clímax de 4 capas y Enumeración Rápida Solo).
+        - Empareja 1-a-1 las 4 animaciones con su efecto de sonido exacto, incluyendo el click
+          mecánico premium (单击机械键盘10 recortado 200ms) en lugar del click clásico.
+        """
+        self._strip_existing_step_tracks(project.data)
+        self._strip_existing_sfx_tracks(project.data)
+        project._parse_subtitles()
+
+        dyn_styles = self._resolve_dynamic_preset_styles()
+        base_style = dyn_styles['base_style']
+        hl_style = dyn_styles['hl_style']
+
+        is_all_uppercase = bool(
+            (base_style.get('uppercase', False) and hl_style.get('uppercase', False))
+            or (self.preset_data and self.preset_data.get('uppercase', False))
+        )
+
+        raw_items, _ = self._recover_sequential_subtitles(project, is_all_uppercase=is_all_uppercase)
+        if not raw_items:
+            logger.warning("No subtitles found to process in Dynamic Subs mode.")
+            return 0, 0
+
+        eff_max_chars = int(self.margins.get('max_chars_per_line') or max_chars_per_line or HARD_MAX_LINE_CHARS)
+        eff_max_words = int(self.margins.get('max_words_per_line') or max_words_per_line or 3)
+        eff_max_hl_chars = int(self.margins.get('max_highlight_chars') or max(16, eff_max_chars))
+
+        raw_items = self._consolidate_number_segments(raw_items, max_chars=eff_max_chars, max_words=eff_max_words)
+        forced_phrases = list(getattr(self, 'always_highlight_phrases', []) or [])
+        if forced_phrases:
+            raw_items = self._regroup_forced_phrases_in_items(raw_items, forced_phrases, all_upper=is_all_uppercase)
+
+        raw_items = rebalance_subtitle_segments(
+            raw_items,
+            max_chars=eff_max_chars,
+            max_words=eff_max_words,
+            keep_punctuation=getattr(self, 'keep_punctuation', False),
+        )
+
+        # OpenRouter AI curation (ortografía, signos ¿?, highlights curados)
+        ai_phrases: List[Any] = []
+        effective_key = (
+            openrouter_key
+            or (getattr(highlighter, 'api_key', None) if getattr(highlighter, 'provider', None) == 'openrouter' else None)
+            or os.environ.get('OPENROUTER_API_KEY')
+        )
+        if effective_key:
+            try:
+                m = model or getattr(highlighter, 'model', None) or DEFAULT_MODEL
+                if log_fn:
+                    log_fn(f"[*] [Subs dinámicos] Conectando con OpenRouter ({m})...")
+                client = OpenRouterClient(api_key=effective_key, model=m)
+                # En Subs dinámicos solicitamos puntuación gramatical interna (. ,) para no cruzar oraciones al armar escaleras
+                ai_res = client.process_subtitles(raw_items, keep_punctuation=True)
+                if ai_res:
+                    corrected_subs = ai_res.get('corrected_subtitles', [])
+                    align_ai_corrections_to_raw_items(raw_items, corrected_subs, keep_punctuation=True)
+                    idx_to_text = {item['index']: item['text'] for item in raw_items}
+                    for h in ai_res.get('highlights', []):
+                        p = convert_spanish_numbers_to_digits(clean_subtitle_text(h.get('phrase', '')))
+                        tone = h.get('tone', 'normal')
+                        if not p:
+                            t_idx = h.get('target_index')
+                            if t_idx is not None:
+                                p = convert_spanish_numbers_to_digits(clean_subtitle_text(idx_to_text.get(t_idx, '')))
+                        if p:
+                            ai_phrases.append({'phrase': p, 'tone': tone, 'is_solo': bool(h.get('is_solo', False))})
+                    if log_fn:
+                        log_fn(f"[OK] OpenRouter curó {len(ai_phrases)} destacadas para el flujo dinámico.")
+            except Exception as e:
+                logger.warning(f"OpenRouter dynamic processing fallback: {e}")
+
+        raw_items = fix_question_marks_and_broken_tokens(
+            raw_items,
+            keep_punctuation=True,
+        )
+        if getattr(self, 'keep_punctuation', False):
+            heuristic_punctuation_fallback(raw_items)
+
+        raw_items, precomputed_step_plan, ai_phrases = self._run_step_number_preparation(
+            raw_items,
+            openrouter_key=openrouter_key,
+            highlighter=highlighter,
+            model=model,
+            ai_phrases=ai_phrases,
+            is_all_uppercase=is_all_uppercase,
+        )
+
+        if forced_phrases:
+            raw_items = self._regroup_forced_phrases_in_items(raw_items, forced_phrases, all_upper=is_all_uppercase)
+
+        full_script = " ".join(item['text'] for item in raw_items)
+        phrases_to_highlight = list(ai_phrases)
+        if not phrases_to_highlight and highlighter:
+            try:
+                suggested = highlighter.suggest_highlights(full_script, count=25)
+                phrases_to_highlight = [clean_subtitle_text(p) for p in suggested if clean_subtitle_text(p)]
+            except Exception as e:
+                logger.warning(f"Highlighter error: {e}")
+
+        if not phrases_to_highlight:
+            from ai.highlighter import AIHighlighter
+            hl = AIHighlighter(provider='heuristic')
+            suggested = hl.suggest_highlights(full_script, count=25)
+            phrases_to_highlight = [clean_subtitle_text(p) for p in suggested if clean_subtitle_text(p)]
+
+        sanitized_phrases = []
+        for entry in phrases_to_highlight:
+            if isinstance(entry, dict):
+                p_san = sanitize_highlight_phrase(entry.get('phrase', ''), max_chars=eff_max_hl_chars)
+                if p_san:
+                    ec = dict(entry)
+                    ec['phrase'] = p_san
+                    sanitized_phrases.append(ec)
+            else:
+                p_san = sanitize_highlight_phrase(str(entry), max_chars=eff_max_hl_chars)
+                if p_san:
+                    sanitized_phrases.append(p_san)
+        phrases_to_highlight = sanitized_phrases
+
+        chunks = self._prepare_dynamic_chunks(
+            raw_items,
+            base_style=base_style,
+            eff_max_chars=eff_max_chars,
+            eff_max_words=eff_max_words,
+            eff_max_hl_chars=eff_max_hl_chars,
+            phrases_to_highlight=phrases_to_highlight,
+            forced_phrases=forced_phrases,
+            is_all_uppercase=is_all_uppercase,
+            keep_punctuation_override=True,
+        )
+        if not chunks:
+            return 0, 0
+
+        text_events, sound_events = self._build_dynamic_choreography(
+            chunks,
+            dyn_styles=dyn_styles,
+            eff_max_chars=eff_max_chars,
+            is_all_uppercase=is_all_uppercase,
+        )
+
+        # Materializar pistas de texto dinámicas sin colisiones ni solapamientos
+        data = project.data
+        preserved_text_ids, preserved_tmpl_ids, preserved_anim_ids = self._collect_preserved_overlay_ids(data)
+        materials = data.setdefault('materials', {})
+        materials['texts'] = [
+            t for t in materials.get('texts', [])
+            if isinstance(t, dict) and t.get('id') in preserved_text_ids
+        ]
+        if preserved_tmpl_ids:
+            materials['text_templates'] = [
+                tm for tm in materials.get('text_templates', [])
+                if isinstance(tm, dict) and tm.get('id') in preserved_tmpl_ids
+            ]
+        materials['material_animations'] = [
+            a for a in materials.get('material_animations', [])
+            if isinstance(a, dict) and a.get('id') in preserved_anim_ids
+        ]
+
+        # Determine animations/sound toggles
+        anim_enabled = bool(getattr(self, 'enable_animations', True))
+        sorted_events = sorted(text_events, key=lambda ev: (ev['start'], -ev['end'], ev['layer_order']))
+
+        tracks = data.setdefault('tracks', [])
+        sub_tracks = self._get_subtitle_text_tracks(data)
+
+        # Allocate onto non-overlapping subtitle text tracks (up to 4+ tracks)
+        track_bins: List[Dict[str, Any]] = []
+        for idx_tr, existing_tr in enumerate(sub_tracks):
+            existing_tr['segments'] = []
+            existing_tr['flag'] = 1
+            existing_tr['name'] = ""
+            track_bins.append({'track': existing_tr, 'last_end': 0, 'existing': True})
+
+        anim_count = 0
+        stk_track = None
+        has_stickers = bool(getattr(self, 'stickers_cfg', {}).get('enabled', False) and getattr(self, 'stickers_cfg', {}).get('pool'))
+        if has_stickers:
+            stk_track = self._ensure_sticker_track(data)
+            stk_track['segments'] = []
+        sticker_idx = 0
+        last_stk_end = 0
+
+        dyn_pairs = dict(DYNAMIC_ANIM_SOUND_PAIRS)
+        dyn_pairs['doctor_default'] = {
+            'anim': dyn_styles['doctor_anim_cfg'],
+            'sound': DYNAMIC_ANIM_SOUND_PAIRS['aparicion_progresiva']['sound'],
+        }
+
+        for ev in sorted_events:
+            st_us = int(ev['start'])
+            et_us = int(ev['end'])
+            dur_us = et_us - st_us
+            if dur_us <= 0:
+                continue
+
+            chosen_bin = None
+            for tb in track_bins:
+                if tb['last_end'] <= st_us:
+                    chosen_bin = tb
+                    break
+            if chosen_bin is None:
+                new_trk = {
+                    "id": str(uuid.uuid4()).upper(),
+                    "type": "text",
+                    "flag": 1,
+                    "attribute": 0,
+                    "name": "",
+                    "is_default_name": True,
+                    "segments": [],
+                }
+                text_positions = [idx_t for idx_t, t in enumerate(tracks) if t.get('type') == 'text' and not is_non_subtitle_text_track(t)]
+                insert_pos = (max(text_positions) + 1) if text_positions else len(tracks)
+                tracks.insert(insert_pos, new_trk)
+                chosen_bin = {'track': new_trk, 'last_end': 0, 'existing': True}
+                track_bins.append(chosen_bin)
+
+            mat_id = self._create_text_material(
+                data,
+                ev['text'],
+                ev['style_cfg'],
+                is_highlight=ev['is_highlight'],
+                force_font_size=ev.get('force_font_size'),
+            )
+            extra_refs: List[str] = []
+            anim_key = ev.get('anim_key')
+            if anim_enabled and anim_key and anim_key in dyn_pairs:
+                anim_cfg = dyn_pairs[anim_key]['anim']
+                anim_ref = self._create_animation_from_config(data, anim_cfg, duration_us=dur_us)
+                if anim_ref:
+                    extra_refs.append(anim_ref)
+                    anim_count += 1
+
+            chosen_bin['track']['segments'].append({
+                "id": str(uuid.uuid4()).upper(),
+                "material_id": mat_id,
+                "target_timerange": {"start": st_us, "duration": dur_us},
+                "source_timerange": None,
+                "render_timerange": {"start": 0, "duration": 0},
+                "clip": {
+                    "scale": ev['scale'],
+                    "transform": {"x": ev['x'], "y": ev['y']},
+                    "rotation": 0.0,
+                    "flip": {"vertical": False, "horizontal": False},
+                    "alpha": 1.0,
+                },
+                "extra_material_refs": extra_refs,
+                "uniform_scale": {"on": True, "value": 1.0},
+                "state": 0,
+                "speed": 1.0,
+                "visible": True,
+            })
+            chosen_bin['last_end'] = et_us
+
+            if stk_track is not None and ev['is_highlight'] and st_us >= last_stk_end:
+                stk_pool = self.stickers_cfg['pool']
+                stk_tpl = stk_pool[sticker_idx % len(stk_pool)]
+                sticker_idx += 1
+                stk_info = {
+                    'name': stk_tpl.get('name'),
+                    'resource_id': stk_tpl.get('resource_id'),
+                    'sticker_id': stk_tpl.get('sticker_id'),
+                    'path': stk_tpl.get('path'),
+                    'icon_url': stk_tpl.get('icon_url'),
+                    'preview_cover_url': stk_tpl.get('preview_cover_url'),
+                    'category_id': stk_tpl.get('category_id', '123456'),
+                    'category_name': stk_tpl.get('category_name', 'Stickers'),
+                }
+                stk_mat_id = self._create_sticker_material(data, stk_info)
+                stk_track['segments'].append({
+                    "id": str(uuid.uuid4()).upper(),
+                    "material_id": stk_mat_id,
+                    "target_timerange": {"start": st_us, "duration": dur_us},
+                    "source_timerange": None,
+                    "render_timerange": {"start": 0, "duration": 0},
+                    "clip": {
+                        "scale": copy.deepcopy(stk_tpl.get('clip', {}).get('scale', {'x': 1.0, 'y': 1.0})),
+                        "transform": copy.deepcopy(stk_tpl.get('clip', {}).get('transform', {'x': 0.0, 'y': 0.0})),
+                        "rotation": float(stk_tpl.get('clip', {}).get('rotation', 0.0)),
+                        "flip": {"vertical": False, "horizontal": False},
+                        "alpha": 1.0,
+                    },
+                    "extra_material_refs": [],
+                    "uniform_scale": {"on": True, "value": 1.0},
+                    "state": 0,
+                    "speed": 1.0,
+                    "visible": True,
+                })
+                last_stk_end = et_us
+
+        # Remove unused empty subtitle tracks so draft stays clean
+        for tb in track_bins:
+            if not tb['track'].get('segments') and tb['track'] in tracks:
+                tracks.remove(tb['track'])
+
+        sfx_count = 0
+        if anim_enabled and not bool((getattr(self, 'sound_fx', {}) or {}).get('dynamic_mute', False)):
+            sfx_count = self._apply_dynamic_sound_events(data, sound_events, sound_pairs_by_key=dyn_pairs)
+
+        self._detect_and_apply_step_badges(
+            project,
+            raw_items,
+            openrouter_key=openrouter_key,
+            highlighter=highlighter,
+            model=model,
+            log_fn=log_fn,
+            precomputed_step_plan=precomputed_step_plan,
+        )
+        project._parse_subtitles()
+
+        if log_fn:
+            active_tracks = sum(1 for tb in track_bins if tb['track'].get('segments'))
+            log_fn(
+                f"[+] ⚡ Subs dinámicos aplicados ({self.preset_name}): {len(sorted_events)} capas en {active_tracks} pista(s), "
+                f"{anim_count} animación(es) con {sfx_count} efecto(s) de sonido sincronizados (incl. click mecánico premium)."
+            )
+        return len(sorted_events), anim_count

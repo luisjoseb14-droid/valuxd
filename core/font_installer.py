@@ -160,7 +160,11 @@ def install_all_assets() -> Dict[str, Any]:
     sounds_to_install = [
         ('click_mouse_02.mp3', '33f11a55221681b3fefec3346290169e.mp3', 'Click_Mouse_Click_02(864360)'),
         ('25b5bc6c42f453173fbf056859eec22b.mp3', '25b5bc6c42f453173fbf056859eec22b.mp3', '鼠标单击1'),
-        ('enter_click_select.mp3', '4cd0c7ee14c07e29164fd10df012a008.mp3', 'Enter / Click / Select sound')
+        ('enter_click_select.mp3', '4cd0c7ee14c07e29164fd10df012a008.mp3', 'Enter / Click / Select sound'),
+        ('c4d477a8f9888e5ef04cff851898b3bb.mp3', 'c4d477a8f9888e5ef04cff851898b3bb.mp3', '单击机械键盘10'),
+        ('6d684ca6c91702e638834b6715c6b918.mp3', '6d684ca6c91702e638834b6715c6b918.mp3', '棍子挥舞4'),
+        ('76be853bab69fbd996f94fe45fa40d5b.mp3', '76be853bab69fbd996f94fe45fa40d5b.mp3', '清脆上升双击'),
+        ('174b912be2d6b593e5bcfaac141d3308.mp3', '174b912be2d6b593e5bcfaac141d3308.mp3', 'Unbrella_01'),
     ]
     for src_name, dst_cache_name, display_name in sounds_to_install:
         src_sound = os.path.join(base_dir, 'assets', 'audio', src_name)

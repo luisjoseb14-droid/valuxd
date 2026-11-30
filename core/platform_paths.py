@@ -24,6 +24,16 @@ def get_default_draft_dir() -> str:
     else:
         return os.path.expandvars(r'%LOCALAPPDATA%\CapCut\User Data\Projects\com.lveditor.draft')
 
+def get_lufast_draft_dir() -> str:
+    env_dir = (os.environ.get('LUFAST_PROJECTS_DIR') or '').strip()
+    if env_dir:
+        return env_dir
+    std_dir = os.path.join(os.path.expanduser('~'), 'Documents', 'LuFast', 'projects')
+    lite_dir = os.path.join(os.path.expanduser('~'), 'Documents', 'LuFast-Lite', 'projects')
+    if not os.path.isdir(std_dir) and os.path.isdir(lite_dir):
+        return lite_dir
+    return std_dir
+
 def get_capcut_cache_dirs() -> List[str]:
     """Returns all existing or candidate CapCut cache directories."""
     dirs = []
@@ -95,10 +105,36 @@ def _resolve_sound_asset(cache_filename: str, bundled_filenames: tuple) -> str:
     return os.path.join(base_dir, 'assets', 'audio', bundled_filenames[0]).replace('\\', '/')
 
 
+DYNAMIC_SOUND_ASSETS = {
+    'mech_click_10': ('c4d477a8f9888e5ef04cff851898b3bb.mp3', ('c4d477a8f9888e5ef04cff851898b3bb.mp3',), '单击机械键盘10'),
+    'stick_whoosh_4': ('6d684ca6c91702e638834b6715c6b918.mp3', ('6d684ca6c91702e638834b6715c6b918.mp3',), '棍子挥舞4'),
+    'crisp_rising_double': ('76be853bab69fbd996f94fe45fa40d5b.mp3', ('76be853bab69fbd996f94fe45fa40d5b.mp3',), '清脆上升双击'),
+    'umbrella_01': ('174b912be2d6b593e5bcfaac141d3308.mp3', ('174b912be2d6b593e5bcfaac141d3308.mp3',), 'Unbrella_01'),
+}
+
+
+def resolve_dynamic_sound_path(sound_key_or_name: str) -> str:
+    """Resolve any of the 4 dynamic-subs SFX files from CapCut cache or bundled assets/audio."""
+    raw = str(sound_key_or_name or '').strip()
+    low = raw.lower()
+    if raw in DYNAMIC_SOUND_ASSETS:
+        cache_name, bundled_names, _ = DYNAMIC_SOUND_ASSETS[raw]
+        return _resolve_sound_asset(cache_name, bundled_names)
+    for cache_name, bundled_names, disp_name in DYNAMIC_SOUND_ASSETS.values():
+        if disp_name.lower() == low or cache_name.lower() == low:
+            return _resolve_sound_asset(cache_name, bundled_names)
+    return get_default_click_sound_path(sound_name=raw)
+
+
 def get_default_click_sound_path(sound_name: str = "Click_Mouse_Click_02(864360)", filename: str = "") -> str:
-    # 1. Enter / Click / Select sound (used for top-left step numbers)
+    # 0. Dynamic Subs sound effects
     lower_name = str(sound_name).lower()
     lower_file = str(filename).lower()
+    for cache_name, bundled_names, disp_name in DYNAMIC_SOUND_ASSETS.values():
+        if disp_name.lower() in lower_name or cache_name.lower() in lower_file or cache_name.lower() in lower_name:
+            return _resolve_sound_asset(cache_name, bundled_names)
+
+    # 1. Enter / Click / Select sound (used for top-left step numbers)
     if (
         "enter / click" in lower_name
         or "enter_click" in lower_file

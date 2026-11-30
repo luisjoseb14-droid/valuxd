@@ -1,8 +1,8 @@
 {
-  "version": "1.0.34",
-  "version_code": 35,
-  "date": "2026-11-26",
-  "description": "Protege pistas Ranking/Titulos fijos, rescata huerfanas con rebalanceo, elasticidad en parejas de 2 palabras (14-16c), filtro de palabras relleno en highlights, limpieza de encabezados de Pasos y espacios",
+  "version": "1.0.35",
+  "version_code": 36,
+  "date": "2026-11-29",
+  "description": "Nuevo sonido de click mecánico premium (单击机械键盘10) para todos los presets y opción experimental Activar subs dinámicos en Configuración (desactivada por defecto)",
   "repo_url": "https://github.com/luisjoseb14-droid/valuxd",
   "branch": "main"
 }

@@ -23,6 +23,10 @@ MANAGED_SUBTITLE_TRACK_NAMES = {
     'escalera_1',
     'escalera_2',
     'escalera_3',
+    'dinamico_0',
+    'dinamico_1',
+    'dinamico_2',
+    'dinamico_3',
 }
 
 
@@ -313,6 +317,14 @@ class CapCutProject:
             except Exception as e:
                 logger.warning(f"Could not sync to root template-2.tmp: {e}")
 
+        root_bak = os.path.join(self.project_path, 'draft_content.json.bak')
+        if os.path.isfile(root_bak):
+            try:
+                with open(root_bak, 'w', encoding='utf-8') as f:
+                    f.write(serialized)
+            except Exception as e:
+                logger.warning(f"Could not sync to root draft_content.json.bak: {e}")
+
         for tf in self.timeline_files:
             try:
                 tf_temp = tf + '.tmp'
@@ -322,12 +334,17 @@ class CapCutProject:
                 logger.info(f"Synced to timeline file: {tf}")
 
                 tdir = os.path.dirname(tf)
-                for tmp_name in ['template-2.tmp', 'template.tmp']:
+                for tmp_name in ['template-2.tmp', 'template.tmp', 'draft_content.json.bak']:
                     tmp_p = os.path.join(tdir, tmp_name)
                     if os.path.isfile(tmp_p):
                         with open(tmp_p, 'w', encoding='utf-8') as f:
                             f.write(serialized)
                         logger.info(f"Synced to timeline cache: {tmp_p}")
+
+                # CapCut 9.4/9.8 patch journal guard: remove stale mini_draft.json/patch.json
+                patch_dir = os.path.join(tdir, 'attachment', 'patch')
+                if os.path.isdir(patch_dir):
+                    shutil.rmtree(patch_dir, ignore_errors=True)
             except Exception as e:
                 logger.warning(f"Could not sync to {tf}: {e}")
 
@@ -362,3 +379,46 @@ def list_available_projects(draft_dir: str = DEFAULT_DRAFT_DIR) -> List[Dict[str
 
     projects.sort(key=lambda x: x['mtime'], reverse=True)
     return projects
+
+
+def close_lufast_subtitle_gaps(data: Dict[str, Any], max_gap_us: int = 2_500_000) -> int:
+    """
+    LuFast-only post-pass: closes visual gaps (<= max_gap_us) between consecutive
+    subtitles on the primary general subtitle track so text stays on screen during
+    mini-pauses until the next subtitle begins. Leaves highlight/Pasos tracks intact.
+    """
+    tracks = data.get('tracks', [])
+    if not isinstance(tracks, list):
+        return 0
+
+    candidates = [
+        t for t in tracks
+        if isinstance(t, dict)
+        and t.get('type') == 'text'
+        and (t.get('name') or '').strip().lower() not in ('pasos', 'titulo', 'título')
+        and isinstance(t.get('segments'), list)
+        and len(t.get('segments', [])) >= 2
+    ]
+    if not candidates:
+        return 0
+
+    # Primary subtitle track is the non-Pasos text track with the most segments
+    main_track = max(candidates, key=lambda t: len(t.get('segments', [])))
+    segs = sorted(
+        [s for s in main_track['segments'] if isinstance(s, dict) and isinstance(s.get('target_timerange'), dict)],
+        key=lambda s: int(s['target_timerange'].get('start', 0) or 0),
+    )
+
+    healed = 0
+    for i in range(len(segs) - 1):
+        tr_curr = segs[i]['target_timerange']
+        tr_next = segs[i + 1]['target_timerange']
+        curr_start = int(tr_curr.get('start', 0) or 0)
+        curr_dur = int(tr_curr.get('duration', 0) or 0)
+        next_start = int(tr_next.get('start', 0) or 0)
+        gap = next_start - (curr_start + curr_dur)
+        if 0 < gap <= max_gap_us and next_start > curr_start:
+            tr_curr['duration'] = next_start - curr_start
+            healed += 1
+
+    return healed

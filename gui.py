@@ -23,7 +23,8 @@ if sys.platform == 'win32':
     except Exception:
         pass
 
-from core.capcut_draft import CapCutProject, list_available_projects, DEFAULT_DRAFT_DIR
+from core.capcut_draft import CapCutProject, list_available_projects, close_lufast_subtitle_gaps, DEFAULT_DRAFT_DIR
+from core.platform_paths import get_lufast_draft_dir
 from core.dual_styler import DualStyler
 from core.styler import Styler
 from core.font_installer import install_all_assets
@@ -127,9 +128,9 @@ PRESET_ALIAS_TO_VALUE: Dict[str, str] = {
 
 
 class CCSubsProGUI(tk.Tk):
-    def __init__(self):
+    def __init__(self, initial_editor: Optional[str] = None, initial_project: Optional[str] = None):
         super().__init__()
-        self.title("CC Subs Pro - Estilizador de Subtítulos CapCut")
+        self.title("CC Subs Pro - Estilizador de Subtítulos (CapCut & LuFast)")
         self.geometry("900x700")
         self.minsize(860, 620)
 
@@ -147,6 +148,8 @@ class CCSubsProGUI(tk.Tk):
         self.configure(bg=self.bg_color)
 
         self.projects = []
+        self.target_editor = tk.StringVar(value="capcut")
+        self._initial_project = initial_project
         self.selected_project_path = tk.StringVar()
         self.doctor_preset = tk.StringVar(value="gerardo")
         self._preset_display_var = tk.StringVar(value="")
@@ -162,12 +165,16 @@ class CCSubsProGUI(tk.Tk):
         self.show_key_var = tk.BooleanVar(value=False)
         self.save_key_locally = tk.BooleanVar(value=False)
         self.enable_anim_var = tk.BooleanVar(value=True)
+        self.dynamic_subs_var = tk.BooleanVar(value=False)
 
         self.local_version_info = get_local_version_info()
 
         self._load_local_config()
+        if initial_editor in ("capcut", "lufast"):
+            self.target_editor.set(initial_editor)
         self._setup_styles()
         self._build_ui()
+        self._refresh_editor_toggle_ui()
         self._load_projects()
 
         # Silent initial check for font installation on startup
@@ -186,6 +193,9 @@ class CCSubsProGUI(tk.Tk):
                         self.save_key_locally.set(True)
                     self.doctor_preset.set(cfg.get('last_preset', 'gerardo'))
                     self.highlight_method.set(cfg.get('last_method', 'openrouter'))
+                    self.dynamic_subs_var.set(bool(cfg.get('dynamic_subs', False)))
+                    if cfg.get('target_editor') in ('capcut', 'lufast'):
+                        self.target_editor.set(cfg['target_editor'])
             except Exception:
                 pass
         if not self.openrouter_key_var.get() and os.environ.get('OPENROUTER_API_KEY'):
@@ -194,7 +204,9 @@ class CCSubsProGUI(tk.Tk):
     def _save_local_config(self):
         cfg = {
             'last_preset': self.doctor_preset.get(),
-            'last_method': self.highlight_method.get()
+            'last_method': self.highlight_method.get(),
+            'target_editor': self.target_editor.get(),
+            'dynamic_subs': bool(self.dynamic_subs_var.get()),
         }
         if self.save_key_locally.get():
             cfg['openrouter_key'] = self.openrouter_key_var.get().strip()
@@ -284,7 +296,48 @@ class CCSubsProGUI(tk.Tk):
         proj_card = ttk.Frame(main_container, style="Card.TFrame", padding=8)
         proj_card.pack(fill=tk.X, pady=(0, 5))
 
-        ttk.Label(proj_card, text="1. Proyecto de CapCut", style="Section.TLabel").pack(anchor=tk.W, pady=(0, 3))
+        proj_hdr = tk.Frame(proj_card, bg=self.card_bg)
+        proj_hdr.pack(fill=tk.X, pady=(0, 3))
+
+        self.lbl_proj_section = ttk.Label(proj_hdr, text="1. Proyecto de CapCut", style="Section.TLabel")
+        self.lbl_proj_section.pack(side=tk.LEFT)
+
+        editor_toggle_wrap = tk.Frame(proj_hdr, bg=self.card_bg)
+        editor_toggle_wrap.pack(side=tk.RIGHT)
+
+        tk.Label(
+            editor_toggle_wrap,
+            text="Editor:",
+            font=("Segoe UI", 8, "bold"),
+            fg="#a6adc8",
+            bg=self.card_bg
+        ).pack(side=tk.LEFT, padx=(0, 6))
+
+        self.btn_editor_capcut = tk.Button(
+            editor_toggle_wrap,
+            text="🎬 CapCut",
+            font=("Segoe UI", 8, "bold"),
+            relief="flat",
+            bd=0,
+            padx=9,
+            pady=1,
+            cursor="hand2",
+            command=lambda: self._set_target_editor("capcut")
+        )
+        self.btn_editor_capcut.pack(side=tk.LEFT, padx=(0, 4))
+
+        self.btn_editor_lufast = tk.Button(
+            editor_toggle_wrap,
+            text="⚡ LuFast (Tiempo Real)",
+            font=("Segoe UI", 8, "bold"),
+            relief="flat",
+            bd=0,
+            padx=9,
+            pady=1,
+            cursor="hand2",
+            command=lambda: self._set_target_editor("lufast")
+        )
+        self.btn_editor_lufast.pack(side=tk.LEFT)
 
         proj_row = tk.Frame(proj_card, bg=self.card_bg)
         proj_row.pack(fill=tk.X)
@@ -721,12 +774,21 @@ class CCSubsProGUI(tk.Tk):
         self._close_preset_dropdown()
         self._on_preset_change()
 
+    def _on_dynamic_subs_toggle(self):
+        if self.dynamic_subs_var.get():
+            self.chk_anim.config(state=tk.NORMAL)
+            self.enable_anim_var.set(True)
+        self._on_preset_change()
+
     def _on_preset_change(self):
         p = self.doctor_preset.get()
         active_opt = self._get_preset_option_by_value(p)
         if hasattr(self, '_preset_display_var'):
             self._preset_display_var.set(active_opt["label"])
-        if p in ["gerardo", "alharilla", "jose", "deditos", "laura", "emilia", "alvaro", "pequenos", "cuidus", "laura burgos", "laura_burgos", "enfocavision", "nuria", "ana_visedo", "ana_linares", "ana linares", "dra ana linares", "dra. ana linares", "linares", "costa_calida", "costa calida", "costa cálida", "jairo", "maria_manuel", "abde"]:
+        is_dynamic = bool(self.dynamic_subs_var.get()) if hasattr(self, 'dynamic_subs_var') else False
+        if is_dynamic:
+            self.chk_anim.config(state=tk.NORMAL)
+        elif p in ["gerardo", "alharilla", "jose", "deditos", "laura", "emilia", "alvaro", "pequenos", "cuidus", "laura burgos", "laura_burgos", "enfocavision", "nuria", "ana_visedo", "ana_linares", "ana linares", "dra ana linares", "dra. ana linares", "linares", "costa_calida", "costa calida", "costa cálida", "jairo", "maria_manuel", "abde"]:
             self.chk_anim.config(state=tk.NORMAL)
             self.enable_anim_var.set(True)
         else:
@@ -782,7 +844,10 @@ class CCSubsProGUI(tk.Tk):
             "costa cálida": "🛋️ Costa Cálida: Montserrat Medium blanco arriba (10.0, y=-0.110) | PT Serif Regular amarillo (#F5D90E) abajo (14.0, y=-0.177) + Aparición progresiva + Click fx"
         }
         if hasattr(self, 'lbl_preset_detail'):
-            self.lbl_preset_detail.config(text=details.get(p, ""))
+            detail_txt = details.get(p, "")
+            if is_dynamic:
+                detail_txt = f"{detail_txt}  |  ⚡ MODO SUBS DINÁMICOS ACTIVO" if detail_txt else "⚡ MODO SUBS DINÁMICOS ACTIVO"
+            self.lbl_preset_detail.config(text=detail_txt)
 
         self._save_local_config()
 
@@ -811,7 +876,7 @@ class CCSubsProGUI(tk.Tk):
         dlg.transient(self)
         dlg.grab_set()
 
-        dw, dh = 660, 480
+        dw, dh = 660, 515
         pw = self.winfo_width() or 900
         ph = self.winfo_height() or 730
         px = self.winfo_rootx()
@@ -965,6 +1030,13 @@ class CCSubsProGUI(tk.Tk):
         dialog_method_var.trace_add("write", update_method_subframe)
         update_method_subframe()
 
+        # Hidden / advanced toggle for Dynamic Subs
+        dialog_dynamic_var = tk.BooleanVar(value=self.dynamic_subs_var.get())
+        dyn_sep = tk.Frame(card, bg="#313244", height=1)
+        dyn_sep.pack(fill=tk.X, pady=(10, 8))
+        chk_dyn_dlg = ttk.Checkbutton(card, text="Activar subs dinámicos", variable=dialog_dynamic_var)
+        chk_dyn_dlg.pack(anchor=tk.W)
+
         # Bottom Buttons
         btn_bar = tk.Frame(container, bg=self.bg_color)
         btn_bar.pack(fill=tk.X)
@@ -975,7 +1047,8 @@ class CCSubsProGUI(tk.Tk):
             self.show_key_var.set(show_key_dlg_var.get())
             self.save_key_locally.set(save_key_dlg_var.get())
             self.manual_words.set(dialog_words_var.get().strip())
-            self._save_local_config()
+            self.dynamic_subs_var.set(bool(dialog_dynamic_var.get()))
+            self._on_dynamic_subs_toggle()
             self._update_mode_status_ui()
             dlg.destroy()
 
@@ -1129,20 +1202,82 @@ class CCSubsProGUI(tk.Tk):
         subprocess.Popen([python_exe, script])
         self.destroy()
 
+    def _get_active_draft_dir(self) -> str:
+        if self.target_editor.get() == "lufast":
+            return get_lufast_draft_dir()
+        return DEFAULT_DRAFT_DIR
+
+    def _is_lufast_project(self, proj_path: Optional[str] = None) -> bool:
+        if self.target_editor.get() == "lufast":
+            return True
+        if not proj_path:
+            return False
+        try:
+            abs_p = os.path.abspath(proj_path)
+            if os.path.isdir(os.path.join(abs_p, "lufast_cache")):
+                return True
+            lufast_root = os.path.abspath(get_lufast_draft_dir())
+            if abs_p.lower().startswith(lufast_root.lower()):
+                return True
+        except Exception:
+            pass
+        return False
+
+    def _refresh_editor_toggle_ui(self):
+        is_lufast = self.target_editor.get() == "lufast"
+        if hasattr(self, "lbl_proj_section"):
+            self.lbl_proj_section.config(
+                text="1. Proyecto de LuFast (Tiempo Real)" if is_lufast else "1. Proyecto de CapCut"
+            )
+        if hasattr(self, "btn_editor_capcut") and hasattr(self, "btn_editor_lufast"):
+            if is_lufast:
+                self.btn_editor_capcut.config(bg="#313244", fg="#a6adc8")
+                self.btn_editor_lufast.config(bg="#a6e3a1", fg="#11111b")
+            else:
+                self.btn_editor_capcut.config(bg=self.accent_color, fg="#ffffff")
+                self.btn_editor_lufast.config(bg="#313244", fg="#a6adc8")
+
+    def _set_target_editor(self, editor: str):
+        if editor not in ("capcut", "lufast"):
+            return
+        self.target_editor.set(editor)
+        self._refresh_editor_toggle_ui()
+        self._save_local_config()
+        self._load_projects()
+
     def _load_projects(self):
-        self.projects = list_available_projects()
+        draft_dir = self._get_active_draft_dir()
+        self.projects = list_available_projects(draft_dir=draft_dir)
         display_names = []
         for p in self.projects:
             count = p.get('subtitle_count', 0)
             dur_s = p.get('duration_us', 0) / 1000000.0
             display_names.append(f"{p['name']} ({count} subs, {dur_s:.1f}s)")
         self.proj_combo['values'] = display_names
+
+        selected_idx = 0
+        target_init = self._initial_project
+        self._initial_project = None
+        if target_init and self.projects:
+            norm_target = os.path.normcase(os.path.abspath(target_init)) if os.path.exists(target_init) else target_init.lower()
+            for idx, p in enumerate(self.projects):
+                p_norm = os.path.normcase(os.path.abspath(p['path']))
+                if p_norm == norm_target or p['name'].lower() == os.path.basename(target_init).lower():
+                    selected_idx = idx
+                    break
+
         if display_names:
-            self.proj_combo.current(0)
+            self.proj_combo.current(selected_idx)
             self._on_project_selected(None)
+        elif target_init and os.path.isfile(os.path.join(target_init, 'draft_content.json')):
+            self.selected_project_path.set(target_init)
+            self.proj_combo.set(os.path.basename(target_init))
         else:
+            self.selected_project_path.set("")
+            self.proj_combo.set("")
+            editor_label = "LuFast" if self.target_editor.get() == "lufast" else "CapCut"
             self.lbl_proj_info.config(
-                text="⚠️ No se encontraron proyectos en la carpeta predeterminada de CapCut.",
+                text=f"⚠️ No se encontraron proyectos en la carpeta de {editor_label} ({draft_dir}).",
                 fg=self.accent_yellow
             )
 
@@ -1163,19 +1298,28 @@ class CCSubsProGUI(tk.Tk):
                 preset_tag = f"  ➔  Preset: {detected_preset.upper()}"
                 self._log(f"[Auto-Preset] Letra seleccionada automáticamente: {detected_preset.upper()} (detectado en '{p['name']}')")
 
+            is_lufast = self._is_lufast_project(p.get('path', ''))
             if count == 0:
+                hint = (
+                    "En LuFast: usa 'Generar Subtítulos con Whisper' y luego Refrescar."
+                    if is_lufast
+                    else "En CapCut: Texto -> Subtítulos automáticos -> Crear y luego Refrescar."
+                )
                 self.lbl_proj_info.config(
-                    text=f"⚠️ Este proyecto tiene 0 subtítulos. En CapCut: Texto -> Subtítulos automáticos -> Crear y luego Refrescar.{preset_tag}",
+                    text=f"⚠️ Este proyecto tiene 0 subtítulos. {hint}{preset_tag}",
                     fg=self.accent_yellow
                 )
             else:
+                mode_tag = " | ⚡ Tiempo real en LuFast" if is_lufast else ""
                 self.lbl_proj_info.config(
-                    text=f"✅ Listo: {count} subtítulos encontrados | Duración: {dur_s:.1f}s | {p['name']}{preset_tag}",
+                    text=f"✅ Listo: {count} subtítulos encontrados | Duración: {dur_s:.1f}s | {p['name']}{preset_tag}{mode_tag}",
                     fg=self.accent_green
                 )
 
     def _browse_project(self):
-        folder = filedialog.askdirectory(title="Seleccionar carpeta de proyecto CapCut", initialdir=DEFAULT_DRAFT_DIR)
+        is_lufast = self.target_editor.get() == "lufast"
+        title = "Seleccionar carpeta de proyecto LuFast" if is_lufast else "Seleccionar carpeta de proyecto CapCut"
+        folder = filedialog.askdirectory(title=title, initialdir=self._get_active_draft_dir())
         if folder:
             content_file = os.path.join(folder, 'draft_content.json')
             if not os.path.isfile(content_file):
@@ -1257,12 +1401,18 @@ class CCSubsProGUI(tk.Tk):
             self._log(f"[*] Copia de seguridad creada: {os.path.basename(backup_path)}")
 
             # Load dual styler
+            is_dynamic = bool(self.dynamic_subs_var.get())
             self._log(f"[*] Cargando preset: '{preset_name.capitalize()}'...")
             dual_styler = DualStyler.from_preset(preset_name)
+            dual_styler.enable_animations = bool(self.enable_anim_var.get())
+            dual_styler.dynamic_subs = is_dynamic
 
             # Override animation if user toggled it
             if not self.enable_anim_var.get() and 'animation' in dual_styler.highlight_style:
                 dual_styler.highlight_style['animation']['enabled'] = False
+
+            if is_dynamic:
+                self._log("    -> ⚡ Modo Subs dinámicos activado: estructuras multicapa + descansos + 4 animaciones sincronizadas con SFX + click mecánico premium")
 
             # Auto-auditoría acústica de continuidad con FFmpeg + IA
             transcriber = AudioTranscriber(self.openrouter_key_var.get().strip())
@@ -1310,7 +1460,8 @@ class CCSubsProGUI(tk.Tk):
                 openrouter_key=openrouter_key,
                 min_pacing_sec=None,
                 max_pacing_sec=None,
-                log_fn=self._log
+                log_fn=self._log,
+                dynamic_subs=is_dynamic,
             )
 
             # Enforce clean punctuation strictly according to preset
@@ -1320,6 +1471,12 @@ class CCSubsProGUI(tk.Tk):
                 self._log(f"[*] Puntuación preservada (. y ,) en {clean_count} subtítulos.")
             else:
                 self._log(f"[*] Puntuación saneada (0 comas, 0 puntos) en {clean_count} subtítulos.")
+
+            # LuFast-only: close mini-pause gaps on the main subtitle track (never touch CapCut drafts)
+            if self._is_lufast_project(proj.project_path):
+                healed_gaps = close_lufast_subtitle_gaps(proj.data)
+                if healed_gaps:
+                    self._log(f"[*] Modo LuFast: {healed_gaps} hueco(s) cerrados para continuidad visual.")
 
             # Save and sync
             proj.save(create_backup=False)
@@ -1349,6 +1506,11 @@ class CCSubsProGUI(tk.Tk):
             self.lbl_status.config(text="¡Completado con éxito!", fg=self.accent_green)
 
             healed_info = f"• Huecos de voz reparados: {healed_count}\n" if healed_count > 0 else ""
+            sync_note = (
+                "✨ Proyecto de LuFast actualizado en tiempo real: ya puedes ver los subtítulos estilizados en tu ventana de LuFast sin cerrar el proyecto."
+                if self._is_lufast_project(proj.project_path)
+                else "Nota: Si tienes CapCut abierto, sal al menú de proyectos y vuelve a entrar para ver los cambios."
+            )
             messagebox.showinfo(
                 "¡Éxito!",
                 f"El proyecto '{os.path.basename(proj.project_path)}' ha sido estilizado con éxito.\n\n"
@@ -1356,7 +1518,7 @@ class CCSubsProGUI(tk.Tk):
                 f"• Highlights destacados: {bot_count}\n"
                 f"{healed_info}"
                 f"• Preset: {dual_styler.preset_name}\n\n"
-                f"Nota: Si tienes CapCut abierto, sal al menú de proyectos y vuelve a entrar para ver los cambios."
+                f"{sync_note}"
             )
 
         except Exception as e:
@@ -1423,6 +1585,11 @@ class CCSubsProGUI(tk.Tk):
 
             self.lbl_status.config(text="¡Reparación completada!", fg=self.accent_green)
 
+            repair_note = (
+                "✨ Proyecto de LuFast actualizado en tiempo real sin cerrar el proyecto."
+                if self._is_lufast_project(proj.project_path)
+                else "Nota: Si tienes CapCut abierto, sal al menú de proyectos y vuelve a entrar para ver los cambios."
+            )
             messagebox.showinfo(
                 "¡Reparación Exitosa!",
                 f"El proyecto '{os.path.basename(proj.project_path)}' ha sido reparado con éxito.\n\n"
@@ -1430,7 +1597,7 @@ class CCSubsProGUI(tk.Tk):
                 f"• Subtítulos destacados corregidos: {bot_count}\n"
                 f"• Preset: {dual_styler.preset_name}\n"
                 f"• Tiempos y texto: 100% INTACTOS\n\n"
-                f"Nota: Si tienes CapCut abierto, sal al menú de proyectos y vuelve a entrar para ver los cambios."
+                f"{repair_note}"
             )
 
         except Exception as e:
@@ -1996,7 +2163,12 @@ ValuSubsGUI = CCSubsProGUI
 
 if __name__ == '__main__':
     try:
-        app = CCSubsProGUI()
+        import argparse
+        parser = argparse.ArgumentParser(add_help=False)
+        parser.add_argument('--editor', choices=['capcut', 'lufast'], default=None)
+        parser.add_argument('--project', default=None)
+        cli_args, _ = parser.parse_known_args()
+        app = CCSubsProGUI(initial_editor=cli_args.editor, initial_project=cli_args.project)
         app.mainloop()
     except Exception as e:
         import traceback
