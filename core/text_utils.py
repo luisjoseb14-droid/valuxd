@@ -923,7 +923,7 @@ SPANISH_STOPWORDS = {
     'eh', 'um', 'emm', 'hmm', 'mm', 'ah', 'oh', 'oye', 'oiga',
     'caso', 'casos', 'cosa', 'cosas', 'forma', 'formas', 'manera', 'maneras',
     'modo', 'modos', 'tipo', 'tipos', 'parte', 'partes', 'vez', 'veces',
-    'ejemplo', 'supuesto', 'embargo', 'respecto', 'chica', 'chico'
+    'ejemplo', 'supuesto', 'embargo', 'respecto', 'chica', 'chico', 'gente', 'persona', 'personas'
 }
 
 _DISCOURSE_MENTE_EXCEPTIONS = {'mentalmente'}

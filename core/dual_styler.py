@@ -1840,6 +1840,34 @@ class DualStyler:
                         wd['end_time'][0] = min(int(wd['end_time'][0]), max(1, int(raw_items[k]['duration'] // 1000)))
                         raw_items[k]['words'] = wd
 
+        # Snap subtitle starts that anticipate a video jump-cut by a few frames (<= 180ms)
+        video_cuts: List[int] = []
+        for trk in project.data.get('tracks', []):
+            if trk.get('type') == 'video' and trk.get('segments'):
+                for vseg in trk['segments']:
+                    vst = int((vseg.get('target_timerange') or {}).get('start', 0) or 0)
+                    if vst > 0:
+                        video_cuts.append(vst)
+                break
+        if video_cuts:
+            video_cuts.sort()
+            for k, it in enumerate(raw_items):
+                st_us = it['start']
+                et_us = it['end']
+                prev_end_us = raw_items[k - 1]['end'] if k > 0 else 0
+                for v_cut in video_cuts:
+                    if 0 < (v_cut - st_us) <= 180_000 and et_us > v_cut + 120_000 and prev_end_us <= v_cut:
+                        shift_ms = int((v_cut - st_us) // 1000)
+                        it['start'] = v_cut
+                        it['duration'] = et_us - v_cut
+                        wd = it.get('words')
+                        if isinstance(wd, dict) and shift_ms > 0:
+                            wd = copy.deepcopy(wd)
+                            wd['start_time'] = [max(0, int(s) - shift_ms) for s in wd.get('start_time', [])]
+                            wd['end_time'] = [max(1, int(e) - shift_ms) for e in wd.get('end_time', [])]
+                            it['words'] = wd
+                        break
+
         for idx, it in enumerate(raw_items):
             it['index'] = idx
         return raw_items, is_multi_layered
