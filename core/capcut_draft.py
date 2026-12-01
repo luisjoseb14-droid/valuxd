@@ -409,16 +409,52 @@ def close_lufast_subtitle_gaps(data: Dict[str, Any], max_gap_us: int = 2_500_000
         key=lambda s: int(s['target_timerange'].get('start', 0) or 0),
     )
 
+    # Collect occupied intervals from other subtitle text tracks (e.g. highlight track)
+    # so closing a gap on main_track never extends a general subtitle underneath a
+    # highlighted word/phrase on another track.
+    other_intervals: List[tuple] = []
+    texts_by_id = {
+        m.get('id'): m
+        for m in data.get('materials', {}).get('texts', [])
+        if isinstance(m, dict) and m.get('id')
+    }
+    for t in tracks:
+        if not isinstance(t, dict) or t is main_track or t.get('type') != 'text':
+            continue
+        if (t.get('name') or '').strip().lower() in ('pasos', 'titulo', 'título'):
+            continue
+        if is_user_overlay_text_track(t, texts_by_id=texts_by_id):
+            continue
+        for s in t.get('segments', []):
+            if not isinstance(s, dict) or not isinstance(s.get('target_timerange'), dict):
+                continue
+            tr = s['target_timerange']
+            o_start = int(tr.get('start', 0) or 0)
+            o_dur = int(tr.get('duration', 0) or 0)
+            if o_dur > 0:
+                other_intervals.append((o_start, o_start + o_dur))
+    other_intervals.sort()
+
     healed = 0
     for i in range(len(segs) - 1):
         tr_curr = segs[i]['target_timerange']
         tr_next = segs[i + 1]['target_timerange']
         curr_start = int(tr_curr.get('start', 0) or 0)
         curr_dur = int(tr_curr.get('duration', 0) or 0)
+        curr_end = curr_start + curr_dur
         next_start = int(tr_next.get('start', 0) or 0)
-        gap = next_start - (curr_start + curr_dur)
-        if 0 < gap <= max_gap_us and next_start > curr_start:
-            tr_curr['duration'] = next_start - curr_start
+
+        target_end = next_start
+        for o_start, o_end in other_intervals:
+            if o_end <= curr_end:
+                continue
+            if o_start < target_end:
+                target_end = max(curr_end, o_start)
+            break
+
+        gap = target_end - curr_end
+        if 0 < gap <= max_gap_us and target_end > curr_start:
+            tr_curr['duration'] = target_end - curr_start
             healed += 1
 
     return healed
