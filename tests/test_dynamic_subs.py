@@ -622,6 +622,39 @@ class TestDynamicSubs(unittest.TestCase):
             )
             self.assertEqual(last_end, 7162000)
 
+    def test_splits_internal_clause_punctuation_and_preserves_tsh_acronym(self):
+        items = [
+            {
+                "index": 0,
+                "text": "al tuntún, hay",
+                "start": 2960000,
+                "end": 3796000,
+                "duration": 836000,
+                "words": {
+                    "text": ["al", " ", "tuntún,", " ", "hay"],
+                    "start_time": [0, 150, 150, 620, 620],
+                    "end_time": [150, 150, 620, 620, 836],
+                },
+            },
+            {
+                "index": 1,
+                "text": "3 cosas",
+                "start": 3796000,
+                "end": 4430000,
+                "duration": 634000,
+                "words": {
+                    "text": ["3", " ", "cosas"],
+                    "start_time": [0, 180, 180],
+                    "end_time": [180, 180, 634],
+                },
+            },
+        ]
+        res = DualStyler._split_internal_clause_punctuation(items, keep_punctuation=True, is_all_uppercase=False)
+        self.assertEqual([r["text"] for r in res], ["al tuntún,", "Hay 3 cosas"])
+
+        from core.text_utils import clean_subtitle_text
+        self.assertEqual(clean_subtitle_text("TSH", keep_punctuation=True), "TSH")
+
 
 if __name__ == "__main__":
     unittest.main()

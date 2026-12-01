@@ -1730,6 +1730,112 @@ class DualStyler:
         draft_data['tracks'] = kept_tracks
 
     @staticmethod
+    def _split_internal_clause_punctuation(
+        items: List[Dict[str, Any]],
+        keep_punctuation: bool = False,
+        is_all_uppercase: bool = False,
+    ) -> List[Dict[str, Any]]:
+        """
+        Nunca deja el final de una oración/cláusula pegado al inicio de la siguiente en un mismo
+        subtítulo (ej. 'al tuntún, hay' -> 'al tuntún,' + 'Hay'). Si el inicio desprendido es corto
+        ('Hay') y el siguiente segmento admite unirse ('3 cosas'), los agrupa ('Hay 3 cosas').
+        """
+        if not items:
+            return items
+
+        out: List[Dict[str, Any]] = []
+        for it in items:
+            txt = (it.get('text') or '').strip()
+            words_list = txt.split()
+            split_pos = None
+            if len(words_list) >= 2:
+                for wi in range(len(words_list) - 1):
+                    if words_list[wi].rstrip().endswith((',', '.', '?', '!', ';')):
+                        split_pos = wi + 1
+                        break
+
+            if split_pos is None:
+                out.append(it)
+                continue
+
+            toks = _extract_word_tokens(it)
+            if len(toks) == len(words_list):
+                left_toks = toks[:split_pos]
+                right_toks = toks[split_pos:]
+                left_item = _build_item_from_tokens(it, left_toks, keep_punctuation=keep_punctuation)
+                right_item = _build_item_from_tokens(it, right_toks, keep_punctuation=keep_punctuation)
+                if left_item and right_item:
+                    if not is_all_uppercase:
+                        _capitalize_item_first_word(right_item)
+                    out.append(left_item)
+                    out.append(right_item)
+                    continue
+
+            # Fallback proportional split when word tokens don't align 1:1
+            left_txt = ' '.join(words_list[:split_pos]).strip()
+            right_txt = ' '.join(words_list[split_pos:]).strip()
+            if not is_all_uppercase:
+                right_txt = _capitalize_leading_alpha(right_txt)
+            st_us = int(it['start'])
+            et_us = int(it['end'])
+            dur_us = max(160_000, et_us - st_us)
+            ratio = max(0.25, min(0.75, len(left_txt) / max(1, len(txt))))
+            mid_us = st_us + int(dur_us * ratio)
+            out.append({
+                'index': len(out),
+                'text': left_txt,
+                'orig_text': left_txt,
+                'start': st_us,
+                'end': mid_us,
+                'duration': mid_us - st_us,
+                'words': {'text': [left_txt], 'start_time': [0], 'end_time': [max(1, (mid_us - st_us) // 1000)]},
+            })
+            out.append({
+                'index': len(out),
+                'text': right_txt,
+                'orig_text': right_txt,
+                'start': mid_us,
+                'end': et_us,
+                'duration': et_us - mid_us,
+                'words': {'text': [right_txt], 'start_time': [0], 'end_time': [max(1, (et_us - mid_us) // 1000)]},
+            })
+
+        # Merge detached 1-word clause starter ('Hay', 'Pero', 'Y') into the following short segment ('3 cosas' -> 'Hay 3 cosas')
+        merged: List[Dict[str, Any]] = []
+        i = 0
+        while i < len(out):
+            cur = out[i]
+            cur_words = cur['text'].split()
+            if (
+                i + 1 < len(out)
+                and len(cur_words) == 1
+                and not cur['text'].rstrip().endswith((',', '.', '?', '!', ';'))
+                and _strip_edge_punct(cur_words[0]).lower() in {'hay', 'pero', 'y', 'o', 'si', 'es', 'son', 'fue'}
+            ):
+                nxt = out[i + 1]
+                gap_us = nxt['start'] - cur['end']
+                nxt_txt = nxt['text']
+                if not is_all_uppercase and nxt_txt:
+                    nxt_first = _strip_edge_punct(nxt_txt.split()[0]).lower()
+                    if nxt_first in COMMON_LOWERCASE_WORDS:
+                        nxt_txt = nxt_txt[0].lower() + nxt_txt[1:]
+                joined = f"{cur['text']} {nxt_txt}".strip()
+                if gap_us <= 350_000 and len(joined) <= 15 and len(joined.split()) <= 3:
+                    nxt['words'] = DualStyler._merge_words_metadata(cur, nxt)
+                    nxt['text'] = joined
+                    nxt['start'] = cur['start']
+                    nxt['duration'] = nxt['end'] - nxt['start']
+                    merged.append(nxt)
+                    i += 2
+                    continue
+            merged.append(cur)
+            i += 1
+
+        for idx, it in enumerate(merged):
+            it['index'] = idx
+        return merged
+
+    @staticmethod
     def _snap_items_to_video_cuts(
         items: List[Dict[str, Any]],
         draft_data: Dict[str, Any],
@@ -2815,6 +2921,12 @@ class DualStyler:
         if getattr(self, 'keep_punctuation', False):
             heuristic_punctuation_fallback(raw_items)
 
+        raw_items = self._split_internal_clause_punctuation(
+            raw_items,
+            keep_punctuation=getattr(self, 'keep_punctuation', False),
+            is_all_uppercase=is_all_uppercase,
+        )
+
         raw_items, precomputed_step_plan, ai_phrases = self._run_step_number_preparation(
             raw_items,
             openrouter_key=openrouter_key,
@@ -3070,7 +3182,11 @@ class DualStyler:
                         'rotation': float(stk_template.get('clip', {}).get('rotation', 0.0))
                     }
 
-                bot_text = clean_subtitle_text(matched_highlight, preserve_case=is_all_uppercase, keep_punctuation=getattr(self, 'keep_punctuation', False))
+                bot_text = clean_subtitle_text(
+                    matched_highlight,
+                    preserve_case=(is_all_uppercase or (matched_highlight.isupper() and len(matched_highlight.strip()) >= 2)),
+                    keep_punctuation=getattr(self, 'keep_punctuation', False),
+                )
                 if forced_phrases:
                     bot_text = self._normalize_forced_brand_text(bot_text, forced_phrases, all_upper=is_all_uppercase)
                 if is_all_uppercase:
@@ -4180,6 +4296,12 @@ class DualStyler:
         if getattr(self, 'keep_punctuation', False):
             heuristic_punctuation_fallback(raw_items)
 
+        raw_items = self._split_internal_clause_punctuation(
+            raw_items,
+            keep_punctuation=getattr(self, 'keep_punctuation', False),
+            is_all_uppercase=bool(self.preset_data and self.preset_data.get('uppercase', False)),
+        )
+
         raw_items, precomputed_step_plan, ai_phrases = self._run_step_number_preparation(
             raw_items,
             openrouter_key=openrouter_key,
@@ -4721,6 +4843,12 @@ class DualStyler:
 
         if getattr(self, 'keep_punctuation', False):
             heuristic_punctuation_fallback(raw_items)
+
+        raw_items = self._split_internal_clause_punctuation(
+            raw_items,
+            keep_punctuation=getattr(self, 'keep_punctuation', False),
+            is_all_uppercase=bool(self.preset_data and self.preset_data.get('uppercase', False)),
+        )
 
         raw_items, precomputed_step_plan, ai_phrases = self._run_step_number_preparation(
             raw_items,
@@ -7214,6 +7342,12 @@ class DualStyler:
         )
         if getattr(self, 'keep_punctuation', False):
             heuristic_punctuation_fallback(raw_items)
+
+        raw_items = self._split_internal_clause_punctuation(
+            raw_items,
+            keep_punctuation=getattr(self, 'keep_punctuation', False),
+            is_all_uppercase=is_all_uppercase,
+        )
 
         raw_items, precomputed_step_plan, ai_phrases = self._run_step_number_preparation(
             raw_items,

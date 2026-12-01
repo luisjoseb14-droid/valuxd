@@ -458,7 +458,7 @@ def convert_spanish_numbers_to_digits(text: str) -> str:
 
 
 SPANISH_ACRONYMS = {
-    'ADN', 'ARN', 'UCI', 'TDAH', 'TAC', 'OMS', 'VIH', 'SIDA', 'COVID', 'CPR', 'RCP',
+    'ADN', 'ARN', 'UCI', 'TDAH', 'TAC', 'OMS', 'VIH', 'SIDA', 'COVID', 'CPR', 'RCP', 'TSH', 'LDL', 'HDL', 'PCR',
     'IA', 'AI', 'DGT', 'RNM', 'RMN', 'PET', 'ECG', 'EKG', 'EEG', 'IV', 'IM', 'ONU',
     'URL', 'PDF', 'VIP', 'LED', 'OK', 'TOC', 'TEA', 'IRPF', 'IVA', 'DNI', 'NIE',
     'BOE', 'BOP', 'BOM', 'RAE', 'EEUU', 'USA', 'UE', 'OTAN', 'FIFA', 'UEFA', 'ACB',
