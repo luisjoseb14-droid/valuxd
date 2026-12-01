@@ -1730,10 +1730,86 @@ class DualStyler:
         draft_data['tracks'] = kept_tracks
 
     @staticmethod
+    def _get_video_cut_boundaries(draft_data: Dict[str, Any]) -> List[int]:
+        """Devuelve la lista ordenada de cortes v_cut > 0 de la pista principal de video."""
+        if not isinstance(draft_data, dict):
+            return []
+        cuts: List[int] = []
+        for trk in draft_data.get('tracks', []):
+            if trk.get('type') == 'video' and trk.get('segments'):
+                for vseg in trk['segments']:
+                    vst = int((vseg.get('target_timerange') or {}).get('start', 0) or 0)
+                    if vst > 0:
+                        cuts.append(vst)
+                break
+        return sorted(set(cuts))
+
+    @classmethod
+    def _split_items_at_video_cuts(
+        cls,
+        items: List[Dict[str, Any]],
+        draft_data: Dict[str, Any],
+        keep_punctuation: bool = False,
+    ) -> List[Dict[str, Any]]:
+        """
+        Si un segmento ASR crudo cruza un corte de video v_cut (ej. 'también esto' con 'también'
+        al final del clip 1 y 'esto' al inicio del clip 2), lo parte exactamente en ese límite
+        para no mezclar palabras de dos clips distintos en una misma línea.
+        """
+        cuts = cls._get_video_cut_boundaries(draft_data)
+        if not items or not cuts:
+            return items
+
+        current = list(items)
+        for v_cut in cuts:
+            next_items: List[Dict[str, Any]] = []
+            for it in current:
+                st_us = int(it['start'])
+                et_us = int(it['end'])
+                if not (st_us < v_cut - 180_000 and et_us > v_cut + 180_000):
+                    next_items.append(it)
+                    continue
+
+                toks = _extract_word_tokens(it)
+                if len(toks) < 2:
+                    next_items.append(it)
+                    continue
+
+                best_k = None
+                best_dist = 220_001
+                for k in range(1, len(toks)):
+                    dist = abs(int(toks[k]['start_us']) - v_cut)
+                    if dist < best_dist:
+                        best_dist = dist
+                        best_k = k
+
+                if best_k is None:
+                    next_items.append(it)
+                    continue
+
+                left_item = _build_item_from_tokens(it, toks[:best_k], keep_punctuation=keep_punctuation)
+                right_item = _build_item_from_tokens(it, toks[best_k:], keep_punctuation=keep_punctuation)
+                if left_item and right_item:
+                    left_item['end'] = v_cut
+                    left_item['duration'] = max(80_000, v_cut - int(left_item['start']))
+                    right_item['start'] = v_cut
+                    right_item['duration'] = max(80_000, int(right_item['end']) - v_cut)
+                    next_items.append(left_item)
+                    next_items.append(right_item)
+                else:
+                    next_items.append(it)
+            current = next_items
+
+        for idx, it in enumerate(current):
+            it['index'] = idx
+        return current
+
+    @staticmethod
     def _split_internal_clause_punctuation(
         items: List[Dict[str, Any]],
         keep_punctuation: bool = False,
         is_all_uppercase: bool = False,
+        video_cuts: Optional[List[int]] = None,
     ) -> List[Dict[str, Any]]:
         """
         Nunca deja el final de una oración/cláusula pegado al inicio de la siguiente en un mismo
@@ -1800,17 +1876,20 @@ class DualStyler:
                 'words': {'text': [right_txt], 'start_time': [0], 'end_time': [max(1, (et_us - mid_us) // 1000)]},
             })
 
-        # Merge detached 1-word clause starter ('Hay', 'Pero', 'Y') into the following short segment ('3 cosas' -> 'Hay 3 cosas')
+        # Merge detached 1-word clause starter ('Hay', 'Pero', 'Y', 'Esto') into the following short segment ('3 cosas' -> 'Hay 3 cosas')
+        cuts_list = list(video_cuts or [])
         merged: List[Dict[str, Any]] = []
         i = 0
         while i < len(out):
             cur = out[i]
             cur_words = cur['text'].split()
+            crosses_cut = any(abs(int(cur['end']) - vc) <= 50_000 for vc in cuts_list)
             if (
-                i + 1 < len(out)
+                not crosses_cut
+                and i + 1 < len(out)
                 and len(cur_words) == 1
                 and not cur['text'].rstrip().endswith((',', '.', '?', '!', ';'))
-                and _strip_edge_punct(cur_words[0]).lower() in {'hay', 'pero', 'y', 'o', 'si', 'es', 'son', 'fue'}
+                and _strip_edge_punct(cur_words[0]).lower() in {'hay', 'pero', 'y', 'o', 'si', 'es', 'son', 'fue', 'esto', 'esta', 'este'}
             ):
                 nxt = out[i + 1]
                 gap_us = nxt['start'] - cur['end']
@@ -2093,6 +2172,11 @@ class DualStyler:
                         wd['end_time'][0] = min(int(wd['end_time'][0]), max(1, int(raw_items[k]['duration'] // 1000)))
                         raw_items[k]['words'] = wd
 
+        raw_items = self._split_items_at_video_cuts(
+            raw_items,
+            project.data,
+            keep_punctuation=getattr(self, 'keep_punctuation', False),
+        )
         self._snap_items_to_video_cuts(raw_items, project.data)
 
         for idx, it in enumerate(raw_items):
@@ -2925,6 +3009,7 @@ class DualStyler:
             raw_items,
             keep_punctuation=getattr(self, 'keep_punctuation', False),
             is_all_uppercase=is_all_uppercase,
+            video_cuts=self._get_video_cut_boundaries(project.data),
         )
 
         raw_items, precomputed_step_plan, ai_phrases = self._run_step_number_preparation(
@@ -2973,6 +3058,14 @@ class DualStyler:
                 if p_san:
                     sanitized_phrases.append(p_san)
         phrases_to_highlight = sanitized_phrases
+
+        self._ensure_opening_3s_highlight(
+            raw_items,
+            phrases_to_highlight,
+            forced_phrases=forced_phrases,
+            eff_max_hl_chars=eff_max_hl_chars,
+            is_all_uppercase=is_all_uppercase,
+        )
 
         if is_all_uppercase:
             for item in raw_items:
@@ -6388,6 +6481,64 @@ class DualStyler:
             w_end.append(max(0, (tok['end_us'] - base_us) // 1000))
         return {'text': w_text, 'start_time': w_start, 'end_time': w_end}
 
+    def _ensure_opening_3s_highlight(
+        self,
+        raw_items: List[Dict[str, Any]],
+        phrases_to_highlight: List[Any],
+        forced_phrases: List[str],
+        eff_max_hl_chars: int,
+        is_all_uppercase: bool = False,
+    ) -> None:
+        """
+        Garantiza que los primeros 3 segundos del video tengan al menos 1 palabra destacada
+        (aunque no sea un término médico fuerte, por ej. 'normal'), para mantener retención en el hook.
+        """
+        if not raw_items:
+            return
+        early_items = [it for it in raw_items if int(it.get('start', 0)) < 3_000_000]
+        if not early_items:
+            return
+
+        # Check if any forced or curated phrase already matches in the first 3 seconds
+        for it in early_items:
+            txt = (it.get('text') or '').strip()
+            if not txt:
+                continue
+            if forced_phrases and self._match_forced_highlight(txt, forced_phrases, all_upper=is_all_uppercase):
+                return
+            low_txt = txt.lower()
+            for entry in phrases_to_highlight:
+                p = entry.get('phrase', '') if isinstance(entry, dict) else str(entry)
+                p_clean = sanitize_highlight_phrase(p, max_chars=eff_max_hl_chars)
+                if not p_clean:
+                    continue
+                if re.search(r'(?<!\w)' + re.escape(p_clean.lower()) + r'(?!\w)', low_txt):
+                    return
+
+        # No early highlight found: promote best content word inside [0.35s, 3.0s] (fallback to [0.0s, 3.0s])
+        best_cand = None
+        best_score = -1
+        for it in early_items:
+            st = int(it.get('start', 0))
+            txt = (it.get('text') or '').strip()
+            for w in re.findall(r'\b[\wáéíóúÁÉÍÓÚñÑüÜ]+\b', txt):
+                bare = _strip_edge_punct(w)
+                if len(bare) > eff_max_hl_chars or is_weak_highlight_word(bare):
+                    continue
+                if len(bare) < 4 and not any(c.isdigit() for c in bare):
+                    continue
+                score = min(len(bare), 10) * 3
+                if 400_000 <= st <= 2_600_000:
+                    score += 20
+                if self._is_negative_term(bare):
+                    score += 30
+                if score > best_score:
+                    best_score = score
+                    best_cand = bare.upper() if is_all_uppercase else bare
+
+        if best_cand:
+            phrases_to_highlight.insert(0, {'phrase': best_cand, 'tone': 'negative' if self._is_negative_term(best_cand) else 'normal', 'is_solo': False})
+
     def _match_dynamic_highlight_in_item(
         self,
         curr_text: str,
@@ -7347,6 +7498,7 @@ class DualStyler:
             raw_items,
             keep_punctuation=getattr(self, 'keep_punctuation', False),
             is_all_uppercase=is_all_uppercase,
+            video_cuts=self._get_video_cut_boundaries(project.data),
         )
 
         raw_items, precomputed_step_plan, ai_phrases = self._run_step_number_preparation(
@@ -7389,6 +7541,14 @@ class DualStyler:
                 if p_san:
                     sanitized_phrases.append(p_san)
         phrases_to_highlight = sanitized_phrases
+
+        self._ensure_opening_3s_highlight(
+            raw_items,
+            phrases_to_highlight,
+            forced_phrases=forced_phrases,
+            eff_max_hl_chars=eff_max_hl_chars,
+            is_all_uppercase=is_all_uppercase,
+        )
 
         chunks = self._prepare_dynamic_chunks(
             raw_items,

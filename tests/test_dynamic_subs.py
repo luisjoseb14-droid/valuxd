@@ -655,6 +655,55 @@ class TestDynamicSubs(unittest.TestCase):
         from core.text_utils import clean_subtitle_text
         self.assertEqual(clean_subtitle_text("TSH", keep_punctuation=True), "TSH")
 
+    def test_split_items_at_video_cuts_and_opening_3s_highlight(self):
+        draft = {
+            "tracks": [
+                {
+                    "type": "video",
+                    "segments": [
+                        {"target_timerange": {"start": 0, "duration": 1_245_000}},
+                        {"target_timerange": {"start": 1_245_000, "duration": 915_000}},
+                        {"target_timerange": {"start": 2_160_000, "duration": 1_055_000}},
+                    ],
+                }
+            ]
+        }
+        items = [
+            {"start": 0, "end": 680_000, "text": "Esto puede ser"},
+            {"start": 680_000, "end": 1_500_000, "text": "normal esto"},
+            {"start": 1_500_000, "end": 2_440_000, "text": "también esto"},
+            {"start": 2_440_000, "end": 3_215_000, "text": "dudoso"},
+        ]
+        split_res = DualStyler._split_items_at_video_cuts(items, draft, keep_punctuation=True)
+        for seg in split_res:
+            self.assertNotIn("también esto", seg["text"].lower())
+            self.assertNotIn("normal esto", seg["text"].lower())
+
+        styler = DualStyler()
+        phrases = ["juntan"]
+        forced = []
+        raw_items = [
+            {"start": 0, "end": 680_000, "text": "Esto puede ser"},
+            {"start": 680_000, "end": 1_245_000, "text": "normal,"},
+            {"start": 1_245_000, "end": 2_160_000, "text": "Esto también,"},
+            {"start": 2_160_000, "end": 3_215_000, "text": "Esto dudoso,"},
+            {"start": 5_060_000, "end": 5_940_000, "text": "juntan varias"},
+        ]
+        styler._ensure_opening_3s_highlight(
+            raw_items,
+            phrases,
+            forced,
+            eff_max_hl_chars=24,
+            is_all_uppercase=False,
+        )
+        self.assertTrue(
+            any(
+                (p.get("phrase", "") if isinstance(p, dict) else str(p)).lower().strip(",.") == "normal"
+                for p in phrases
+            ),
+            f"Expected 'normal' in opening 3s highlights, got {phrases}",
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
