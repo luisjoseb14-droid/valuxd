@@ -1728,6 +1728,97 @@ class DualStyler:
             kept_tracks.append(trk)
         draft_data['tracks'] = kept_tracks
 
+    @staticmethod
+    def _snap_items_to_video_cuts(
+        items: List[Dict[str, Any]],
+        draft_data: Dict[str, Any],
+    ) -> None:
+        """
+        Alinea el inicio de los subtítulos con el inicio real de los clips de video:
+        - Si el primer subtítulo arranca entre 1ms y 300ms y el primer clip arranca en 0, lo lleva a 0ms.
+        - Para cada corte de clip v_cut > 0, ajusta bidireccionalmente (-180ms a +220ms) el subtítulo
+          cercano exactamente a v_cut y recorta/ajusta el subtítulo anterior para terminar en v_cut.
+        """
+        if not items or not isinstance(draft_data, dict):
+            return
+
+        first_clip_start = None
+        video_cuts: List[int] = []
+        for trk in draft_data.get('tracks', []):
+            if trk.get('type') == 'video' and trk.get('segments'):
+                for vseg in trk['segments']:
+                    vst = int((vseg.get('target_timerange') or {}).get('start', 0) or 0)
+                    if first_clip_start is None or vst < first_clip_start:
+                        first_clip_start = vst
+                    if vst > 0:
+                        video_cuts.append(vst)
+                break
+
+        # 1. Snap first subtitle to 0ms when first video clip starts at 0 and subtitle lags <= 300ms
+        if first_clip_start == 0 and 0 < items[0]['start'] <= 300_000:
+            lead_ms = int(items[0]['start'] // 1000)
+            items[0]['start'] = 0
+            items[0]['duration'] = items[0]['end']
+            wd0 = items[0].get('words')
+            if isinstance(wd0, dict) and lead_ms > 0:
+                wd0 = copy.deepcopy(wd0)
+                wd0['start_time'] = [int(s) + lead_ms for s in wd0.get('start_time', [])]
+                wd0['end_time'] = [int(e) + lead_ms for e in wd0.get('end_time', [])]
+                items[0]['words'] = wd0
+
+        if not video_cuts:
+            return
+
+        # 2. Bidirectional snap on every jump-cut
+        video_cuts.sort()
+        snapped_indices = set()
+        for v_cut in video_cuts:
+            best_k = None
+            best_dist = 220_001
+            for k, it in enumerate(items):
+                if k in snapped_indices:
+                    continue
+                st_us = it['start']
+                et_us = it['end']
+                diff_us = st_us - v_cut  # negative = starts before cut, positive = starts after cut
+                if not (-180_000 <= diff_us <= 220_000) or diff_us == 0:
+                    continue
+                if et_us <= v_cut + 120_000:
+                    continue
+                if k > 0 and items[k - 1]['start'] >= v_cut - 150_000:
+                    continue
+                dist = abs(diff_us)
+                if dist < best_dist:
+                    best_dist = dist
+                    best_k = k
+
+            if best_k is None:
+                continue
+
+            it = items[best_k]
+            old_start = it['start']
+            it['start'] = v_cut
+            it['duration'] = it['end'] - v_cut
+            shift_ms = int((v_cut - old_start) // 1000)
+            wd = it.get('words')
+            if isinstance(wd, dict) and shift_ms != 0:
+                wd = copy.deepcopy(wd)
+                wd['start_time'] = [max(0, int(s) - shift_ms) for s in wd.get('start_time', [])]
+                wd['end_time'] = [max(1, int(e) - shift_ms) for e in wd.get('end_time', [])]
+                it['words'] = wd
+
+            if best_k > 0:
+                prev_it = items[best_k - 1]
+                if prev_it['end'] > v_cut or (v_cut - prev_it['end']) <= 180_000:
+                    prev_it['end'] = v_cut
+                    prev_it['duration'] = max(80_000, prev_it['end'] - prev_it['start'])
+                    pwd = prev_it.get('words')
+                    if isinstance(pwd, dict) and len(pwd.get('end_time') or []) == 1:
+                        pwd = copy.deepcopy(pwd)
+                        pwd['end_time'][0] = min(int(pwd['end_time'][0]), max(1, int(prev_it['duration'] // 1000)))
+                        prev_it['words'] = pwd
+            snapped_indices.add(best_k)
+
     def _recover_sequential_subtitles(
         self,
         project: CapCutProject,
@@ -1840,65 +1931,7 @@ class DualStyler:
                         wd['end_time'][0] = min(int(wd['end_time'][0]), max(1, int(raw_items[k]['duration'] // 1000)))
                         raw_items[k]['words'] = wd
 
-        # Snap subtitle boundaries bidirectionally to nearby video jump-cuts
-        # (fixes both early ASR anticipation <= 180ms and late lingering tails <= 220ms across cuts)
-        video_cuts: List[int] = []
-        for trk in project.data.get('tracks', []):
-            if trk.get('type') == 'video' and trk.get('segments'):
-                for vseg in trk['segments']:
-                    vst = int((vseg.get('target_timerange') or {}).get('start', 0) or 0)
-                    if vst > 0:
-                        video_cuts.append(vst)
-                break
-        if video_cuts and raw_items:
-            video_cuts.sort()
-            snapped_indices = set()
-            for v_cut in video_cuts:
-                best_k = None
-                best_dist = 220_001
-                for k, it in enumerate(raw_items):
-                    if k in snapped_indices:
-                        continue
-                    st_us = it['start']
-                    et_us = it['end']
-                    diff_us = st_us - v_cut  # negative = starts before cut, positive = starts after cut
-                    if not (-180_000 <= diff_us <= 220_000) or diff_us == 0:
-                        continue
-                    if et_us <= v_cut + 120_000:
-                        continue
-                    if k > 0 and raw_items[k - 1]['start'] >= v_cut - 150_000:
-                        continue
-                    dist = abs(diff_us)
-                    if dist < best_dist:
-                        best_dist = dist
-                        best_k = k
-
-                if best_k is None:
-                    continue
-
-                it = raw_items[best_k]
-                old_start = it['start']
-                it['start'] = v_cut
-                it['duration'] = it['end'] - v_cut
-                shift_ms = int((v_cut - old_start) // 1000)
-                wd = it.get('words')
-                if isinstance(wd, dict) and shift_ms != 0:
-                    wd = copy.deepcopy(wd)
-                    wd['start_time'] = [max(0, int(s) - shift_ms) for s in wd.get('start_time', [])]
-                    wd['end_time'] = [max(1, int(e) - shift_ms) for e in wd.get('end_time', [])]
-                    it['words'] = wd
-
-                if best_k > 0:
-                    prev_it = raw_items[best_k - 1]
-                    if prev_it['end'] > v_cut or (v_cut - prev_it['end']) <= 180_000:
-                        prev_it['end'] = v_cut
-                        prev_it['duration'] = max(80_000, prev_it['end'] - prev_it['start'])
-                        pwd = prev_it.get('words')
-                        if isinstance(pwd, dict) and len(pwd.get('end_time') or []) == 1:
-                            pwd = copy.deepcopy(pwd)
-                            pwd['end_time'][0] = min(int(pwd['end_time'][0]), max(1, int(prev_it['duration'] // 1000)))
-                            prev_it['words'] = pwd
-                snapped_indices.add(best_k)
+        self._snap_items_to_video_cuts(raw_items, project.data)
 
         for idx, it in enumerate(raw_items):
             it['index'] = idx
@@ -2673,6 +2706,7 @@ class DualStyler:
             max_words=eff_max_words,
             keep_punctuation=getattr(self, 'keep_punctuation', False)
         )
+        self._snap_items_to_video_cuts(raw_items, project.data)
 
         # Check for OpenRouter AI Processing (Corrección de mayúsculas, ¿?, y selección de highlights)
         ai_phrases = []
@@ -4029,6 +4063,7 @@ class DualStyler:
             max_words=eff_max_words,
             keep_punctuation=getattr(self, 'keep_punctuation', False)
         )
+        self._snap_items_to_video_cuts(raw_items, project.data)
 
         # For inline styling: synchronize Track 0 segments with rebalanced items (merged, resized, or split)
         self._sync_inline_track0_segments(
@@ -7079,6 +7114,7 @@ class DualStyler:
             max_words=eff_max_words,
             keep_punctuation=getattr(self, 'keep_punctuation', False),
         )
+        self._snap_items_to_video_cuts(raw_items, project.data)
 
         # OpenRouter AI curation (ortografía, signos ¿?, highlights curados)
         ai_phrases: List[Any] = []

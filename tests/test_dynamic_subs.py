@@ -577,7 +577,7 @@ class TestDynamicSubs(unittest.TestCase):
                     "flag": 1,
                     "name": "",
                     "segments": [
-                        {"id": "S0", "material_id": "M0", "target_timerange": {"start": 1340000, "duration": 305000}, "extra_material_refs": []},
+                        {"id": "S0", "material_id": "M0", "target_timerange": {"start": 45000, "duration": 1595000}, "extra_material_refs": []},
                         {"id": "S1", "material_id": "M1", "target_timerange": {"start": 1645000, "duration": 435000}, "extra_material_refs": []},
                         {"id": "S2", "material_id": "M2", "target_timerange": {"start": 5320000, "duration": 505000}, "extra_material_refs": []},
                         {"id": "S3", "material_id": "M3", "target_timerange": {"start": 5825000, "duration": 415000}, "extra_material_refs": []},
@@ -592,6 +592,12 @@ class TestDynamicSubs(unittest.TestCase):
             styler.auto_dual_process(proj, dynamic_subs=False)
 
             texts_by_id = {t["id"]: t for t in proj.data["materials"]["texts"]}
+            first_starts = [
+                seg["target_timerange"]["start"]
+                for trk in proj.data["tracks"] if trk.get("type") == "text"
+                for seg in trk["segments"]
+                if "nada" in json.loads(texts_by_id[seg["material_id"]]["content"]).get("text", "").lower()
+            ]
             te_digo_starts = [
                 seg["target_timerange"]["start"]
                 for trk in proj.data["tracks"] if trk.get("type") == "text"
@@ -604,6 +610,7 @@ class TestDynamicSubs(unittest.TestCase):
                 for seg in trk["segments"]
                 if "duermes" in json.loads(texts_by_id[seg["material_id"]]["content"]).get("text", "").lower()
             ]
+            self.assertEqual(first_starts, [0])
             self.assertEqual(te_digo_starts, [1733000])
             self.assertEqual(duermes_starts, [5662000])
 
