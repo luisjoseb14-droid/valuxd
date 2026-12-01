@@ -119,7 +119,7 @@ class AudioTranscriber:
         return None
 
     def _try_gemini_multimodal(self, b64_audio: str, fmt: str) -> Optional[str]:
-        for model in ["google/gemini-3-flash-preview", "google/gemini-3.5-flash"]:
+        for model in ["google/gemini-3-flash-preview", "google/gemini-3.5-flash-lite"]:
             payload = {
                 "model": model,
                 "messages": [

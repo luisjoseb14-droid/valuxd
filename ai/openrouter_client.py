@@ -21,7 +21,7 @@ logger = logging.getLogger('CCSubsPro.OpenRouter')
 
 OPENROUTER_API_URL = "https://openrouter.ai/api/v1/chat/completions"
 DEFAULT_MODEL = "google/gemini-3-flash-preview"
-FALLBACK_MODELS = ["google/gemini-3-flash-preview", "google/gemini-3.5-flash", "google/gemini-2.5-flash-lite"]
+FALLBACK_MODELS = ["google/gemini-3-flash-preview", "google/gemini-3.5-flash-lite", "google/gemini-2.5-flash-lite"]
 
 SYSTEM_PROMPT_SUBTITLES_BASE = """Eres un editor de video y lingüista profesional especializado en subtítulos virales de alta retención para redes sociales (Reels, TikTok, YouTube Shorts).
 
