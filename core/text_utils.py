@@ -1467,7 +1467,7 @@ def fix_question_marks_and_broken_tokens(
         if has_open and not has_close:
             open_q_seg = idx
         elif has_close and not has_open:
-            if open_q_seg is not None and (idx - open_q_seg) <= 3:
+            if open_q_seg is not None and (idx - open_q_seg) <= 8:
                 open_q_seg = None
             else:
                 # Attach ¿ at the start of the question clause (walk back at most 1 continuous segment)
@@ -1489,11 +1489,23 @@ def fix_question_marks_and_broken_tokens(
             else:
                 open_q_seg = None
         elif open_q_seg is not None:
-            # We have an earlier unclosed ¿
+            # Check if a real '?' already appears within the next few segments before a period or new '¿'
+            has_upcoming_close = False
+            for look_idx in range(idx, min(n, idx + 6)):
+                look_txt = " ".join(t['word'] for t in seg_list[look_idx]['tokens'])
+                if '?' in look_txt:
+                    has_upcoming_close = True
+                    break
+                if '.' in look_txt or '¿' in look_txt:
+                    break
+            if has_upcoming_close:
+                continue
+
+            # We have an earlier unclosed ¿ and no upcoming '?'
             gap_to_curr = toks[0]['start_us'] - seg_list[idx - 1]['tokens'][-1]['end_us']
             first_bare = _strip_edge_punct(toks[0]['word']).lower()
-            ANSWER_STARTERS = {'sí', 'si', 'no', 'pero', 'porque', 'en', 'pues', 'bueno', 'mira'}
-            if gap_to_curr >= 350000 or first_bare in ANSWER_STARTERS or (idx - open_q_seg) >= 3:
+            ANSWER_STARTERS = {'sí', 'si', 'no', 'pues', 'bueno', 'mira'}
+            if gap_to_curr >= 350000 or first_bare in ANSWER_STARTERS or (idx - open_q_seg) >= 6:
                 prev_last = seg_list[idx - 1]['tokens'][-1]
                 if not prev_last['word'].endswith(('?', '!', '.')):
                     prev_last['word'] = prev_last['word'] + '?'

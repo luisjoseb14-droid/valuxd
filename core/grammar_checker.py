@@ -326,7 +326,7 @@ def check_project_grammar(
         if refreshed_cls is not None and hasattr(refreshed_cls, "check_grammar"):
             client = refreshed_cls(
                 api_key=getattr(client, "api_key", ""),
-                model=getattr(client, "model", None) or getattr(orc_mod, "DEFAULT_MODEL", "google/gemini-2.5-flash"),
+                model=getattr(client, "model", None) or getattr(orc_mod, "DEFAULT_MODEL", "google/gemini-3-flash-preview"),
             )
         else:
             raise RuntimeError(
