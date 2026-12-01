@@ -614,6 +614,14 @@ class TestDynamicSubs(unittest.TestCase):
             self.assertEqual(te_digo_starts, [1733000])
             self.assertEqual(duermes_starts, [5662000])
 
+            # Last subtitle must extend cleanly to the end of the final video clip (7162000)
+            last_end = max(
+                seg["target_timerange"]["start"] + seg["target_timerange"]["duration"]
+                for trk in proj.data["tracks"] if trk.get("type") == "text"
+                for seg in trk["segments"]
+            )
+            self.assertEqual(last_end, 7162000)
+
 
 if __name__ == "__main__":
     unittest.main()

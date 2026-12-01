@@ -1256,6 +1256,7 @@ class DualStyler:
                 if 'words' in t_mat and isinstance(t_mat['words'], dict) and 'text' in t_mat['words']:
                     t_mat['words']['text'] = [w.upper() for w in t_mat['words']['text']]
 
+        self._extend_last_subtitle_to_video_end(project.data)
         project._parse_subtitles()
         return total_top, total_bot
 
@@ -1818,6 +1819,61 @@ class DualStyler:
                         pwd['end_time'][0] = min(int(pwd['end_time'][0]), max(1, int(prev_it['duration'] // 1000)))
                         prev_it['words'] = pwd
             snapped_indices.add(best_k)
+
+    @staticmethod
+    def _extend_last_subtitle_to_video_end(draft_data: Dict[str, Any]) -> None:
+        """
+        Extiende el último subtítulo (y cualquier capa simultánea que cierre con él)
+        hasta el final exacto del último clip de video para evitar huecos al cierre.
+        """
+        if not isinstance(draft_data, dict):
+            return
+
+        video_end_us = 0
+        for trk in draft_data.get('tracks', []):
+            if trk.get('type') == 'video' and trk.get('segments'):
+                video_end_us = max(
+                    int((s.get('target_timerange') or {}).get('start', 0) or 0)
+                    + int((s.get('target_timerange') or {}).get('duration', 0) or 0)
+                    for s in trk['segments']
+                )
+                break
+
+        if video_end_us <= 0:
+            dur_us = int(draft_data.get('duration', 0) or 0)
+            if dur_us > 0:
+                video_end_us = dur_us
+        if video_end_us <= 0:
+            return
+
+        materials = draft_data.get('materials', {})
+        texts_by_id = {t.get('id'): t for t in materials.get('texts', []) if isinstance(t, dict) and t.get('id')}
+        draft_dur = int(draft_data.get('duration', 0) or 0)
+
+        sub_segs: List[Dict[str, Any]] = []
+        for trk in draft_data.get('tracks', []):
+            if trk.get('type') == 'text' and not is_non_subtitle_text_track(trk, texts_by_id=texts_by_id, draft_duration_us=draft_dur):
+                for seg in trk.get('segments', []):
+                    tr = seg.get('target_timerange')
+                    if isinstance(tr, dict) and int(tr.get('duration', 0) or 0) > 0:
+                        sub_segs.append(seg)
+
+        if not sub_segs:
+            return
+
+        max_end_us = max(
+            int(s['target_timerange']['start']) + int(s['target_timerange']['duration'])
+            for s in sub_segs
+        )
+        if video_end_us <= max_end_us:
+            return
+
+        # Extend all subtitle layers that terminate at the final subtitle boundary
+        for seg in sub_segs:
+            tr = seg['target_timerange']
+            seg_end = int(tr['start']) + int(tr['duration'])
+            if abs(max_end_us - seg_end) <= 50_000:
+                tr['duration'] = video_end_us - int(tr['start'])
 
     def _recover_sequential_subtitles(
         self,
@@ -3309,6 +3365,7 @@ class DualStyler:
             log_fn=log_fn,
             precomputed_step_plan=precomputed_step_plan,
         )
+        self._extend_last_subtitle_to_video_end(project.data)
         project._parse_subtitles()
         return res
 
@@ -5239,6 +5296,7 @@ class DualStyler:
             log_fn=log_fn,
             precomputed_step_plan=precomputed_step_plan,
         )
+        self._extend_last_subtitle_to_video_end(project.data)
         project._parse_subtitles()
         return len(raw_items), highlight_count
 
@@ -5913,6 +5971,7 @@ class DualStyler:
             log_fn=log_fn,
             precomputed_step_plan=precomputed_step_plan,
         )
+        self._extend_last_subtitle_to_video_end(project.data)
         project._parse_subtitles()
         if log_fn:
             log_fn(f"[+] Preset Dentok aplicado: {len(general_segments)} subtítulos generales, {highlight_count} tarjeta(s) en escalera.")
@@ -7385,6 +7444,7 @@ class DualStyler:
             log_fn=log_fn,
             precomputed_step_plan=precomputed_step_plan,
         )
+        self._extend_last_subtitle_to_video_end(project.data)
         project._parse_subtitles()
 
         if log_fn:
